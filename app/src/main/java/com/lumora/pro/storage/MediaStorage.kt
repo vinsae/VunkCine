@@ -18,13 +18,13 @@ data class MediaItem(val uri: Uri, val mimeType: String, val thumbnail: Bitmap?)
 /** MediaStore access for DCIM/LUMORA. The app only reads files it created, so no storage permission is needed. */
 class MediaStorage(private val context: Context) {
 
-    fun newValues(prefix: String, extension: String, mimeType: String): ContentValues {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        return ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_$stamp.$extension")
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
-        }
+    fun newName(prefix: String): String =
+        "${prefix}_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    fun values(baseName: String, extension: String, mimeType: String) = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "$baseName.$extension")
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
     }
 
     fun freeBytes(): Long = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
@@ -57,8 +57,8 @@ class MediaStorage(private val context: Context) {
         return null
     }
 
-    private companion object {
+    companion object {
         val FOLDER = "${Environment.DIRECTORY_DCIM}/LUMORA"
-        const val THUMBNAIL_PX = 160
+        private const val THUMBNAIL_PX = 160
     }
 }

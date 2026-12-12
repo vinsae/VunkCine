@@ -1,8 +1,6 @@
 package com.lumora.pro.ui
 
 import android.Manifest
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lumora.pro.camera.CameraUiState
 import com.lumora.pro.camera.CameraViewModel
 import com.lumora.pro.camera.CaptureMode
@@ -78,7 +75,7 @@ import java.util.Locale
 private enum class OpenSheet { NONE, PRO, SETTINGS, COMPATIBILITY }
 
 @Composable
-fun CameraScreen(viewModel: CameraViewModel = viewModel()) {
+fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val level by viewModel.level.collectAsStateWithLifecycle()
     val exposure by viewModel.exposure.collectAsStateWithLifecycle()
@@ -108,7 +105,7 @@ fun CameraScreen(viewModel: CameraViewModel = viewModel()) {
     }
     val shutter = {
         if (state.preferences.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        val needsMicrophone = state.request.mode == CaptureMode.VIDEO && !state.isRecording &&
+        val needsMicrophone = state.request.mode != CaptureMode.PHOTO && !state.isRecording &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         if (needsMicrophone) microphone.launch(Manifest.permission.RECORD_AUDIO) else viewModel.onShutter()
     }
@@ -140,6 +137,9 @@ fun CameraScreen(viewModel: CameraViewModel = viewModel()) {
                     Modifier.align(Alignment.TopCenter),
                 )
             }
+            if (state.capturing && state.request.mode == CaptureMode.LIVE) {
+                Pill("● LIVE", Lumora.TextPrimary, Modifier.align(Alignment.TopCenter))
+            }
             state.message?.let { Pill(it, Lumora.TextPrimary, Modifier.align(Alignment.Center)) }
             Pill(
                 String.format(Locale.US, "%.1f×", state.zoom),
@@ -156,16 +156,7 @@ fun CameraScreen(viewModel: CameraViewModel = viewModel()) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GalleryButton(state.lastMedia) { item ->
-                val view = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(item.uri, item.mimeType)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                try {
-                    context.startActivity(view)
-                } catch (e: ActivityNotFoundException) {
-                    viewModel.showMessage("Tidak ada aplikasi galeri")
-                }
-            }
+            GalleryButton(state.lastMedia, onOpenGallery)
             CaptureButton(
                 mode = state.request.mode,
                 recording = state.isRecording,
@@ -236,7 +227,7 @@ private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick:
             add("RES" to state.request.resolution.label)
             add("FPS" to state.request.fps.toString())
             add("STAB" to state.capabilities.activeStabilization.label)
-        } else if (state.request.raw && state.capabilities.rawSupported) {
+        } else if (state.request.mode == CaptureMode.PHOTO && state.request.raw && state.capabilities.rawSupported) {
             add("FORMAT" to "RAW+JPG")
         }
     }
@@ -294,13 +285,13 @@ private fun CaptureButton(mode: CaptureMode, recording: Boolean, enabled: Boolea
 }
 
 @Composable
-private fun GalleryButton(item: MediaItem?, onOpen: (MediaItem) -> Unit) {
+private fun GalleryButton(item: MediaItem?, onOpen: () -> Unit) {
     Box(
         Modifier
             .size(56.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Lumora.Surface)
-            .clickable(enabled = item != null) { item?.let(onOpen) },
+            .clickable(onClick = onOpen),
         contentAlignment = Alignment.Center,
     ) {
         val thumbnail = item?.thumbnail

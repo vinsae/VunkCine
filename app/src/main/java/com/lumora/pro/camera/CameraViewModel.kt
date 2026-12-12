@@ -121,7 +121,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showMessage("Kamera gagal dibuka: ${e.message}. Coba turunkan resolusi atau FPS.")
+                showMessage(
+                    if (request.mode == CaptureMode.LIVE) "Live Photo tidak didukung kamera ini: ${e.message}"
+                    else "Kamera gagal dibuka: ${e.message}. Coba turunkan resolusi atau FPS.",
+                )
             }
         }
     }
@@ -142,6 +145,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun changeRequest(transform: (BindRequest) -> BindRequest) {
         if (_state.value.isRecording) return showMessage("Hentikan rekaman dulu")
+        if (_state.value.capturing) return showMessage("Tunggu pengambilan selesai")
         val old = _state.value.request
         val new = transform(old)
         // Manual values from one lens are meaningless on another.
@@ -217,7 +221,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val current = _state.value
         val camera = bound ?: return
         if (!current.ready) return
-        if (current.request.mode == CaptureMode.PHOTO) takePhoto(camera, current) else toggleRecording(camera, current)
+        when (current.request.mode) {
+            CaptureMode.PHOTO -> takePhoto(camera, current)
+            CaptureMode.VIDEO -> toggleRecording(camera, current)
+            CaptureMode.LIVE -> takeLivePhoto(camera, current)
+        }
     }
 
     fun scanDevice() {
@@ -263,8 +271,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val videoCapture = camera.videoCapture ?: return
-        val audio = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
+        val audio = hasMicrophone()
         try {
             capturer.startRecording(videoCapture, audio) { event ->
                 when (event) {
@@ -283,6 +290,29 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun takeLivePhoto(camera: BoundCamera, current: CameraUiState) {
+        val imageCapture = camera.imageCapture ?: return
+        val videoCapture = camera.videoCapture ?: return
+        if (current.capturing) return
+        _state.update { it.copy(capturing = true) }
+        viewModelScope.launch {
+            val message = try {
+                capturer.takeLivePhoto(imageCapture, videoCapture, hasMicrophone())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Live Photo gagal: ${e.message}"
+            }
+            // Played after the clip so the click is not in its sound track.
+            if (current.preferences.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+            _state.update { it.copy(capturing = false, message = message) }
+            refreshGallery()
+        }
+    }
+
+    private fun hasMicrophone() = getApplication<Application>()
+        .checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     private fun applyControls() {
         val camera = bound ?: return
         val current = _state.value
@@ -300,7 +330,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun refreshGallery() {
+    fun refreshGallery() {
         viewModelScope.launch {
             val latest = withContext(Dispatchers.IO) { runCatching { storage.latest() }.getOrNull() }
             _state.update { it.copy(lastMedia = latest) }

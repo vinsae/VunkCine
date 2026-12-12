@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
@@ -26,6 +27,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
@@ -35,7 +37,7 @@ import com.lumora.pro.effects.GyroConfig
 import com.lumora.pro.stabilization.LensModel
 import java.util.concurrent.TimeUnit
 
-/** Result of binding the camera use cases. Exactly one of [imageCapture] and [videoCapture] is set. */
+/** Result of binding the camera use cases. Live Photo mode sets both captures, the other modes one. */
 class BoundCamera(
     val camera: Camera,
     val capabilities: CameraCapabilities,
@@ -103,23 +105,25 @@ class CameraSession(
 
         var imageCapture: ImageCapture? = null
         var videoCapture: VideoCapture<Recorder>? = null
-        val capture = if (isVideo) {
-            buildVideoCapture(request, frameRates, active == StabilizationMode.HARDWARE).also {
-                it.targetRotation = rotation
-                videoCapture = it
-            }
-        } else {
+        if (!isVideo) {
             val builder = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setResolutionSelector(aspect(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY))
-            if (request.raw && rawSupported) builder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
-            builder.build().also {
-                it.targetRotation = rotation
-                imageCapture = it
+            if (request.mode == CaptureMode.PHOTO && request.raw && rawSupported) {
+                builder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
             }
+            imageCapture = builder.build().also { it.targetRotation = rotation }
+        }
+        if (isVideo) {
+            videoCapture = buildVideoCapture(request, frameRates, active == StabilizationMode.HARDWARE)
+                .also { it.targetRotation = rotation }
+        } else if (request.mode == CaptureMode.LIVE) {
+            videoCapture = buildMotionCapture().also { it.targetRotation = rotation }
         }
 
-        val group = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
+        val group = UseCaseGroup.Builder().addUseCase(preview)
+        imageCapture?.let { group.addUseCase(it) }
+        videoCapture?.let { group.addUseCase(it) }
         if (active == StabilizationMode.GYRO) group.addEffect(processor.createEffect())
         val camera = cameras.bindToLifecycle(owner, selector, group.build())
         val capabilities = readCapabilities(camera, resolutions, frameRates).copy(
@@ -194,6 +198,16 @@ class CameraSession(
 
     private fun aspect(strategy: AspectRatioStrategy) =
         ResolutionSelector.Builder().setAspectRatioStrategy(strategy).build()
+
+    /** Small 4:3 clip that matches the framing of the Live Photo still. */
+    private fun buildMotionCapture(): VideoCapture<Recorder> = VideoCapture.withOutput(
+        Recorder.Builder()
+            .setAspectRatio(AspectRatio.RATIO_4_3)
+            .setQualitySelector(
+                QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.HD)),
+            )
+            .build(),
+    )
 
     private fun buildVideoCapture(
         request: BindRequest,

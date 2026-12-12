@@ -4,7 +4,10 @@ import android.hardware.camera2.CameraMetadata
 import androidx.camera.core.ImageCapture
 import androidx.camera.video.Quality
 
-enum class CaptureMode(val label: String) { PHOTO("FOTO"), VIDEO("VIDEO") }
+enum class CaptureMode(val label: String) { PHOTO("FOTO"),
+    VIDEO("VIDEO"),
+    LIVE("LIVE PHOTO"),
+}
 
 enum class Lens { BACK, FRONT }
 

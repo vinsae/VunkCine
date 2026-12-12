@@ -32,7 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.lumora.pro.ui.CameraScreen
+import com.lumora.pro.ui.LumoraApp
 import com.lumora.pro.ui.theme.LumoraTheme
 
 class MainActivity : ComponentActivity() {
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             LumoraTheme {
                 Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
-                    PermissionGate { CameraScreen() }
+                    PermissionGate { LumoraApp() }
                 }
             }
         }

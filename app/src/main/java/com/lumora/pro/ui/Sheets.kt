@@ -134,7 +134,7 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
 
     if (video) {
         VideoOptions(state, viewModel)
-    } else {
+    } else if (state.request.mode == CaptureMode.PHOTO) {
         Label("Format")
         if (caps.rawSupported) {
             SwitchRow("RAW (DNG) + JPEG", state.request.raw) { on -> viewModel.changeRequest { it.copy(raw = on) } }
