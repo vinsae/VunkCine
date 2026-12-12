@@ -235,6 +235,9 @@ private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick:
         if (state.request.mode == CaptureMode.VIDEO) {
             add("RES" to state.request.resolution.label)
             add("FPS" to state.request.fps.toString())
+            add("STAB" to state.capabilities.activeStabilization.label)
+        } else if (state.request.raw && state.capabilities.rawSupported) {
+            add("FORMAT" to "RAW+JPG")
         }
     }
     Row(

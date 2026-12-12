@@ -20,6 +20,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.MeteringPoint
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -29,6 +30,9 @@ import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.lifecycle.LifecycleOwner
+import com.lumora.pro.effects.CameraProcessor
+import com.lumora.pro.effects.GyroConfig
+import com.lumora.pro.stabilization.LensModel
 import java.util.concurrent.TimeUnit
 
 /** Result of binding the camera use cases. Exactly one of [imageCapture] and [videoCapture] is set. */
@@ -45,9 +49,11 @@ class BoundCamera(
 class CameraSession(
     private val context: Context,
     private val onExposure: (LiveExposure) -> Unit,
+    onError: (String) -> Unit,
 ) {
     private var provider: ProcessCameraProvider? = null
     private var lastReportMs = 0L
+    val processor = CameraProcessor(context, onError)
 
     suspend fun bind(
         owner: LifecycleOwner,
@@ -88,30 +94,44 @@ class CameraSession(
         val preview = buildPreview(isVideo)
         preview.setSurfaceProvider(surfaceProvider)
 
+        // The saved preferences are kept even when this camera cannot honour them.
+        val hardware = videoInfo.isStabilizationSupported
+        val gyro = processor.hasGyroscope && lens == Lens.BACK
+        val active = if (isVideo) resolveStabilization(request.stabilization, hardware, gyro) else StabilizationMode.OFF
+        val rawSupported = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in
+            ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
+
         var imageCapture: ImageCapture? = null
         var videoCapture: VideoCapture<Recorder>? = null
         val capture = if (isVideo) {
-            // The saved preference is kept even when this camera cannot stabilize.
-            val stabilize = request.stabilization && videoInfo.isStabilizationSupported
-            buildVideoCapture(request, frameRates, stabilize).also {
+            buildVideoCapture(request, frameRates, active == StabilizationMode.HARDWARE).also {
                 it.targetRotation = rotation
                 videoCapture = it
             }
         } else {
-            ImageCapture.Builder()
+            val builder = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setResolutionSelector(aspect(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY))
-                .build()
-                .also {
-                    it.targetRotation = rotation
-                    imageCapture = it
-                }
+            if (request.raw && rawSupported) builder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+            builder.build().also {
+                it.targetRotation = rotation
+                imageCapture = it
+            }
         }
 
-        val camera = cameras.bindToLifecycle(owner, selector, preview, capture)
+        val group = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
+        if (active == StabilizationMode.GYRO) group.addEffect(processor.createEffect())
+        val camera = cameras.bindToLifecycle(owner, selector, group.build())
+        val capabilities = readCapabilities(camera, resolutions, frameRates).copy(
+            hardwareStabilization = hardware,
+            gyroStabilization = gyro,
+            activeStabilization = active,
+            rawSupported = rawSupported,
+        )
+        processor.setGyro(if (active == StabilizationMode.GYRO) readGyroConfig(camera) else null)
         return BoundCamera(
             camera = camera,
-            capabilities = readCapabilities(camera, resolutions, frameRates, videoInfo.isStabilizationSupported),
+            capabilities = capabilities,
             imageCapture = imageCapture,
             videoCapture = videoCapture,
             hasFrontCamera = hasFront && hasBack,
@@ -121,6 +141,39 @@ class CameraSession(
 
     fun unbind() {
         provider?.unbindAll()
+        processor.setGyro(null)
+    }
+
+    fun release() = processor.release()
+
+    private fun resolveStabilization(
+        wanted: StabilizationMode,
+        hardware: Boolean,
+        gyro: Boolean,
+    ): StabilizationMode = when {
+        wanted == StabilizationMode.OFF -> StabilizationMode.OFF
+        wanted == StabilizationMode.HARDWARE && hardware -> StabilizationMode.HARDWARE
+        wanted == StabilizationMode.GYRO && gyro -> StabilizationMode.GYRO
+        wanted == StabilizationMode.AUTO && hardware -> StabilizationMode.HARDWARE
+        wanted == StabilizationMode.AUTO && gyro -> StabilizationMode.GYRO
+        else -> StabilizationMode.OFF
+    }
+
+    private fun readGyroConfig(camera: Camera): GyroConfig {
+        val camera2 = Camera2CameraInfo.from(camera.cameraInfo)
+        val focalMm = camera2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.firstOrNull()
+        val sensor = camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val focalRatio = if (focalMm != null && sensor != null && sensor.width > 0f) {
+            focalMm.toDouble() / maxOf(sensor.width, sensor.height)
+        } else {
+            DEFAULT_FOCAL_RATIO
+        }
+        return GyroConfig(
+            LensModel(focalRatio, camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90),
+            camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
+        )
     }
 
     fun focus(camera: Camera, point: MeteringPoint) {
@@ -166,7 +219,6 @@ class CameraSession(
         camera: Camera,
         resolutions: List<VideoResolution>,
         frameRates: List<Int>,
-        stabilization: Boolean,
     ): CameraCapabilities {
         val info = camera.cameraInfo
         val camera2 = Camera2CameraInfo.from(info)
@@ -190,7 +242,8 @@ class CameraSession(
             whiteBalances = WhiteBalance.entries.filter { it.awbMode in awb },
             resolutions = resolutions,
             frameRates = frameRates,
-            videoStabilization = stabilization,
+            opticalStabilization = read(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
             evRange = if (exposureState.isExposureCompensationSupported) {
                 exposureState.exposureCompensationRange.lower..exposureState.exposureCompensationRange.upper
             } else {
@@ -206,6 +259,9 @@ class CameraSession(
             request: CaptureRequest,
             result: TotalCaptureResult,
         ) {
+            // The stabilizer needs the timing of every frame.
+            processor.exposureNs = result[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 0L
+            processor.rollingShutterSkewNs = result[CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW] ?: 0L
             // A few updates per second are enough for the readout.
             val now = SystemClock.elapsedRealtime()
             if (now - lastReportMs < REPORT_INTERVAL_MS) return
@@ -220,6 +276,7 @@ class CameraSession(
     }
 
     private companion object {
+        const val DEFAULT_FOCAL_RATIO = 0.75
         const val REPORT_INTERVAL_MS = 250L
     }
 }

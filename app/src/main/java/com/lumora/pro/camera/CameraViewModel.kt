@@ -20,6 +20,7 @@ import com.lumora.pro.device.DeviceScanner
 import com.lumora.pro.sensors.TiltSensor
 import com.lumora.pro.settings.Preferences
 import com.lumora.pro.settings.SettingsRepository
+import com.lumora.pro.stabilization.StabilizerStrength
 import com.lumora.pro.storage.MediaItem
 import com.lumora.pro.storage.MediaStorage
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ data class CameraUiState(
     val preferences: Preferences,
     val capabilities: CameraCapabilities = CameraCapabilities(),
     val pro: ProSettings = ProSettings(),
+    val strength: StabilizerStrength = StabilizerStrength.MEDIUM,
     val flash: FlashMode = FlashMode.OFF,
     val zoom: Float = 1f,
     val exposureCompensation: Int = 0,
@@ -58,7 +60,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val scanner = DeviceScanner(application)
     private val sound = MediaActionSound()
 
-    private val _state = MutableStateFlow(CameraUiState(settings.loadCamera(), settings.loadPreferences()))
+    private val _state = MutableStateFlow(
+        CameraUiState(settings.loadCamera(), settings.loadPreferences(), strength = settings.loadStrength()),
+    )
     val state = _state.asStateFlow()
 
     /** Separate flows: these change often and should not redraw the whole screen. */
@@ -67,7 +71,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val _level = MutableStateFlow<Float?>(null)
     val level = _level.asStateFlow()
 
-    private val session = CameraSession(application) { _exposure.value = it }
+    private val session: CameraSession = CameraSession(application, { _exposure.value = it }, ::showMessage)
     private var bound: BoundCamera? = null
     private val bindMutex = Mutex()
     private var rotation = Surface.ROTATION_0
@@ -88,6 +92,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        session.processor.strength = _state.value.strength
         power.addThermalStatusListener(ContextCompat.getMainExecutor(application), thermalListener)
         refreshGallery()
     }
@@ -111,6 +116,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 settings.saveCamera(result.request)
+                session.processor.zoom = _state.value.zoom
                 applyControls()
             } catch (e: CancellationException) {
                 throw e
@@ -192,6 +198,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val caps = _state.value.capabilities
         val zoom = (_state.value.zoom * factor).coerceIn(caps.minZoom, caps.maxZoom)
         camera.cameraControl.setZoomRatio(zoom)
+        session.processor.zoom = zoom
         _state.update { it.copy(zoom = zoom) }
     }
 
@@ -224,7 +231,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun showMessage(message: String) = _state.update { it.copy(message = message) }
+    fun showMessage(message: String): Unit = _state.update { it.copy(message = message) }
+
+    fun changeStrength(value: StabilizerStrength) {
+        settings.saveStrength(value)
+        session.processor.strength = value
+        _state.update { it.copy(strength = value) }
+    }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
@@ -234,7 +247,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(capturing = true) }
         if (current.preferences.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
         try {
-            capturer.takePhoto(imageCapture) { error ->
+            val raw = current.request.raw && current.capabilities.rawSupported
+            capturer.takePhoto(imageCapture, raw) { error ->
                 _state.update { it.copy(capturing = false, message = error ?: "Foto tersimpan") }
                 if (error == null) refreshGallery()
             }
@@ -297,6 +311,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         power.removeThermalStatusListener(thermalListener)
         tilt.stop()
         capturer.stopRecording()
+        session.release()
         sound.release()
     }
 

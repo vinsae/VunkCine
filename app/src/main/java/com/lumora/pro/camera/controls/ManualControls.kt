@@ -9,6 +9,7 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import com.lumora.pro.camera.CameraCapabilities
 import com.lumora.pro.camera.ProSettings
+import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.WhiteBalance
 
 /** Applies [ProSettings] on top of CameraX through Camera2 interop. */
@@ -46,6 +47,14 @@ object ManualControls {
 
         if (settings.whiteBalance != WhiteBalance.AUTO && settings.whiteBalance in caps.whiteBalances) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, settings.whiteBalance.awbMode)
+        }
+
+        // OIS moves the lens without the gyro path knowing, so it is off for gyro stabilization.
+        if (caps.activeStabilization == StabilizationMode.GYRO && caps.opticalStabilization) {
+            options.setCaptureRequestOption(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF,
+            )
         }
 
         // Replaces all earlier interop options, so anything left out returns to automatic.

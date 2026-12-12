@@ -4,7 +4,9 @@ import android.content.Context
 import com.lumora.pro.camera.BindRequest
 import com.lumora.pro.camera.CaptureMode
 import com.lumora.pro.camera.Lens
+import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.VideoResolution
+import com.lumora.pro.stabilization.StabilizerStrength
 
 data class Preferences(
     val grid: Boolean = true,
@@ -39,8 +41,15 @@ class SettingsRepository(context: Context) {
         resolution = enumOr("resolution", VideoResolution.FHD),
         fps = store.getInt("fps", 30),
         bitrateMbps = store.getInt("bitrate", 0),
-        stabilization = store.getBoolean("stabilization", true),
+        stabilization = enumOr("stabMode", StabilizationMode.AUTO),
+        raw = store.getBoolean("raw", false),
     )
+
+    fun loadStrength() = enumOr("strength", StabilizerStrength.MEDIUM)
+
+    fun saveStrength(value: StabilizerStrength) {
+        store.edit().putString("strength", value.name).apply()
+    }
 
     fun saveCamera(value: BindRequest) {
         store.edit()
@@ -49,7 +58,8 @@ class SettingsRepository(context: Context) {
             .putString("resolution", value.resolution.name)
             .putInt("fps", value.fps)
             .putInt("bitrate", value.bitrateMbps)
-            .putBoolean("stabilization", value.stabilization)
+            .putString("stabMode", value.stabilization.name)
+            .putBoolean("raw", value.raw)
             .apply()
     }
 

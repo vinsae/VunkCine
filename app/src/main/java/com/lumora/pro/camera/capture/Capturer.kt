@@ -25,23 +25,38 @@ class Capturer(private val context: Context, private val storage: MediaStorage) 
 
     val isRecording: Boolean get() = recording != null
 
-    fun takePhoto(imageCapture: ImageCapture, onResult: (error: String?) -> Unit) {
-        val options = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            storage.newValues("IMG", "jpg", "image/jpeg"),
-        ).build()
-        imageCapture.takePicture(
-            options,
-            executor,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) = onResult(null)
+    /** @param raw true when [imageCapture] was built for RAW + JPEG output. */
+    fun takePhoto(imageCapture: ImageCapture, raw: Boolean, onResult: (error: String?) -> Unit) {
+        var remaining = if (raw) 2 else 1
+        var reported = false
+        val callback = object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                remaining--
+                if (remaining == 0 && !reported) {
+                    reported = true
+                    onResult(null)
+                }
+            }
 
-                override fun onError(exception: ImageCaptureException) =
-                    onResult("Foto gagal disimpan: ${exception.message}")
-            },
-        )
+            override fun onError(exception: ImageCaptureException) {
+                if (reported) return
+                reported = true
+                onResult("Foto gagal disimpan: ${exception.message}")
+            }
+        }
+        val jpeg = photoOptions("jpg", "image/jpeg")
+        if (raw) {
+            imageCapture.takePicture(photoOptions("dng", "image/x-adobe-dng"), jpeg, executor, callback)
+        } else {
+            imageCapture.takePicture(jpeg, executor, callback)
+        }
     }
+
+    private fun photoOptions(extension: String, mimeType: String) = ImageCapture.OutputFileOptions.Builder(
+        context.contentResolver,
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        storage.newValues("IMG", extension, mimeType),
+    ).build()
 
     @SuppressLint("MissingPermission") // withAudio is only true when the permission is granted.
     fun startRecording(

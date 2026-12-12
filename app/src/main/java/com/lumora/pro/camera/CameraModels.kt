@@ -39,6 +39,13 @@ data class ProSettings(
     val manualExposure: Boolean get() = iso != null && exposureNs != null
 }
 
+enum class StabilizationMode(val label: String) {
+    AUTO("Auto"),
+    HARDWARE("Hardware"),
+    GYRO("Gyro Assisted"),
+    OFF("Mati"),
+}
+
 /** Everything that requires the CameraX use cases to be rebound when it changes. */
 data class BindRequest(
     val lens: Lens,
@@ -47,7 +54,9 @@ data class BindRequest(
     val fps: Int,
     /** 0 lets the encoder choose. */
     val bitrateMbps: Int,
-    val stabilization: Boolean,
+    val stabilization: StabilizationMode,
+    /** Save a DNG next to each JPEG, when the camera can. */
+    val raw: Boolean,
 )
 
 /** What the bound camera can actually do, read from the device. */
@@ -61,7 +70,12 @@ data class CameraCapabilities(
     val whiteBalances: List<WhiteBalance> = listOf(WhiteBalance.AUTO),
     val resolutions: List<VideoResolution> = emptyList(),
     val frameRates: List<Int> = emptyList(),
-    val videoStabilization: Boolean = false,
+    val hardwareStabilization: Boolean = false,
+    val gyroStabilization: Boolean = false,
+    /** What is really running for the current binding: HARDWARE, GYRO or OFF. */
+    val activeStabilization: StabilizationMode = StabilizationMode.OFF,
+    val opticalStabilization: Boolean = false,
+    val rawSupported: Boolean = false,
     val evRange: IntRange = 0..0,
     val evStep: Float = 0f,
 )

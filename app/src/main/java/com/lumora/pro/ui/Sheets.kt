@@ -25,8 +25,10 @@ import com.lumora.pro.BuildConfig
 import com.lumora.pro.camera.CameraUiState
 import com.lumora.pro.camera.CameraViewModel
 import com.lumora.pro.camera.CaptureMode
+import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.formatShutter
 import com.lumora.pro.device.CompatibilityReport
+import com.lumora.pro.stabilization.StabilizerStrength
 import com.lumora.pro.ui.theme.Lumora
 import kotlin.math.ln
 import kotlin.math.exp
@@ -130,7 +132,51 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
         }
     }
 
-    if (video) VideoOptions(state, viewModel)
+    if (video) {
+        VideoOptions(state, viewModel)
+    } else {
+        Label("Format")
+        if (caps.rawSupported) {
+            SwitchRow("RAW (DNG) + JPEG", state.request.raw) { on -> viewModel.changeRequest { it.copy(raw = on) } }
+        } else {
+            Unavailable("RAW/DNG")
+        }
+    }
+}
+
+@Composable
+private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewModel) {
+    val caps = state.capabilities
+    Label("Stabilisasi: ${caps.activeStabilization.label}")
+    if (!caps.hardwareStabilization && !caps.gyroStabilization) {
+        Unavailable("Stabilisasi (tanpa EIS bawaan dan giroskop)")
+        return
+    }
+    Chips {
+        StabilizationMode.entries
+            .filter { it != StabilizationMode.HARDWARE || caps.hardwareStabilization }
+            .filter { it != StabilizationMode.GYRO || caps.gyroStabilization }
+            .forEach { mode ->
+                Chip(mode.label, state.request.stabilization == mode) {
+                    viewModel.changeRequest { it.copy(stabilization = mode) }
+                }
+            }
+    }
+    if (caps.activeStabilization == StabilizationMode.GYRO) {
+        Chips {
+            StabilizerStrength.entries.forEach { strength ->
+                val crop = ((strength.crop - 1) * 100).roundToInt()
+                Chip("${strength.label} (crop $crop%)", state.strength == strength) {
+                    viewModel.changeStrength(strength)
+                }
+            }
+        }
+        Text("Gyro Assisted masih eksperimental dan tidak menghilangkan motion blur.", color = Lumora.TextSecondary)
+    }
+    Text(
+        if (caps.opticalStabilization) "OIS: ada di kamera ini" else "OIS: tidak ada",
+        color = Lumora.TextSecondary,
+    )
 }
 
 @Composable
@@ -162,13 +208,7 @@ private fun VideoOptions(state: CameraUiState, viewModel: CameraViewModel) {
             }
         }
     }
-    if (caps.videoStabilization) {
-        SwitchRow("Stabilisasi video", state.request.stabilization) { on ->
-            viewModel.changeRequest { it.copy(stabilization = on) }
-        }
-    } else {
-        Unavailable("Stabilisasi video bawaan")
-    }
+    StabilizationOptions(state, viewModel)
 }
 
 @Composable
