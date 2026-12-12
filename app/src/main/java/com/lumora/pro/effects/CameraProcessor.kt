@@ -24,9 +24,12 @@ import java.util.concurrent.Executor
 /** What the gyro stabilizer needs to know about the bound camera. */
 data class GyroConfig(val lens: LensModel, val realtimeTimestamps: Boolean)
 
+/** A LUT ready for upload. */
+class LutImage(val atlas: ByteArray, val size: Int)
+
 /**
  * GL stage between the camera and its outputs (preview and video encoder), where
- * gyro stabilization is applied. All GL work runs on one private thread.
+ * gyro stabilization and the color LUT are applied. All GL work runs on one private thread.
  */
 class CameraProcessor(context: Context, private val onError: (String) -> Unit) : SurfaceProcessor {
     /** Null disables stabilization. */
@@ -46,6 +49,15 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
     @Volatile
     var rollingShutterSkewNs = 0L
 
+    /** Null draws the camera colors unchanged. */
+    @Volatile
+    var lut: LutImage? = null
+
+    /** False when the current binding must not show the LUT. */
+    @Volatile
+    var lutAllowed = false
+
+    private var uploadedLut: LutImage? = null
     private val track = OrientationTrack()
     private val gyro = GyroSource(context, track)
     private val stabilizer = Stabilizer(track)
@@ -74,8 +86,8 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
     }
 
     /** A new effect wrapping this processor, for one camera binding. */
-    fun createEffect(): CameraEffect = object : CameraEffect(
-        PREVIEW or VIDEO_CAPTURE,
+    fun createEffect(targets: Int): CameraEffect = object : CameraEffect(
+        targets,
         executor,
         this@CameraProcessor,
         { error -> onError("Efek kamera gagal: ${error.message}") },
@@ -141,6 +153,7 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
 
     private fun ensureGl(): FrameRenderer {
         renderer?.let { return it }
+        uploadedLut = null
         egl = EglCore()
         return FrameRenderer().also { renderer = it }
     }
@@ -154,6 +167,12 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
             val timestamp = texture.timestamp
             val config = gyroConfig?.takeIf { Matrix.invertM(inverseSt, 0, stMatrix, 0) }
             if (config != null) updateStabilizer(config, timestamp, aspect)
+
+            val wanted = lut.takeIf { lutAllowed }
+            if (wanted !== uploadedLut) {
+                warp.setLut(wanted?.atlas, wanted?.size ?: 0)
+                uploadedLut = wanted
+            }
 
             outputs.forEach { (output, surface) ->
                 output.updateTransformMatrix(outputMatrix, stMatrix)

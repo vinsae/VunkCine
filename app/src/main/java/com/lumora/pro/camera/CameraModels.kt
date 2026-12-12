@@ -60,6 +60,10 @@ data class BindRequest(
     val stabilization: StabilizationMode,
     /** Save a DNG next to each JPEG, when the camera can. */
     val raw: Boolean,
+    /** A color LUT is switched on. */
+    val lut: Boolean = false,
+    /** Record the LUT into video files instead of only showing it. */
+    val bakeLut: Boolean = false,
 )
 
 /** What the bound camera can actually do, read from the device. */
@@ -79,6 +83,8 @@ data class CameraCapabilities(
     val activeStabilization: StabilizationMode = StabilizationMode.OFF,
     val opticalStabilization: Boolean = false,
     val rawSupported: Boolean = false,
+    val lutShown: Boolean = false,
+    val lutRecorded: Boolean = false,
     val evRange: IntRange = 0..0,
     val evStep: Float = 0f,
 )

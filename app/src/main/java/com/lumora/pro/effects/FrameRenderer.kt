@@ -14,6 +14,9 @@ class FrameRenderer {
     private val texCoords: FloatBuffer = floatBuffer(VERTEX_COUNT * 2)
     private val indices: ShortBuffer = gridIndices()
 
+    private var lutTexture = 0
+    private var lutSize = 0
+
     init {
         for (row in 0..GRID) {
             for (column in 0..GRID) {
@@ -38,6 +41,33 @@ class FrameRenderer {
 
     fun deleteTexture(id: Int) = GLES20.glDeleteTextures(1, intArrayOf(id), 0)
 
+    /** @param atlas RGBA bytes from Lut3D.toAtlas, or null to draw without a LUT. */
+    fun setLut(atlas: ByteArray?, size: Int) {
+        if (atlas == null) {
+            lutSize = 0
+            return
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        if (lutTexture == 0) {
+            val ids = IntArray(1)
+            GLES20.glGenTextures(1, ids, 0)
+            lutTexture = ids[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexture)
+        val pixels = ByteBuffer.allocateDirect(atlas.size).put(atlas)
+        pixels.position(0)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, size * size, size, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels,
+        )
+        lutSize = size
+    }
+
     /** @param coords texture coordinates, two per vertex, row by row from the bottom. */
     fun draw(textureId: Int, coords: FloatArray, width: Int, height: Int) {
         texCoords.position(0)
@@ -48,6 +78,11 @@ class FrameRenderer {
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexture)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uLut"), 1)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uLutSize"), lutSize.toFloat())
 
         val position = GLES20.glGetAttribLocation(program, "aPosition")
         val texCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
@@ -58,7 +93,10 @@ class FrameRenderer {
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, indices.capacity(), GLES20.GL_UNSIGNED_SHORT, indices)
     }
 
-    fun release() = GLES20.glDeleteProgram(program)
+    fun release() {
+        if (lutTexture != 0) deleteTexture(lutTexture)
+        GLES20.glDeleteProgram(program)
+    }
 
     private fun gridIndices(): ShortBuffer {
         val buffer = ByteBuffer.allocateDirect(GRID * GRID * 6 * Short.SIZE_BYTES)
@@ -121,11 +159,30 @@ class FrameRenderer {
 
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
             uniform samplerExternalOES uTexture;
+            uniform sampler2D uLut;
+            uniform float uLutSize;
             varying vec2 vTexCoord;
             void main() {
-                gl_FragColor = texture2D(uTexture, vTexCoord);
+                vec4 color = texture2D(uTexture, vTexCoord);
+                if (uLutSize > 0.0) {
+                    float n = uLutSize;
+                    vec3 c = clamp(color.rgb, 0.0, 1.0);
+                    float slice = c.b * (n - 1.0);
+                    float low = floor(slice);
+                    float high = min(low + 1.0, n - 1.0);
+                    float x = (c.r * (n - 1.0) + 0.5) / (n * n);
+                    float y = (c.g * (n - 1.0) + 0.5) / n;
+                    vec3 a = texture2D(uLut, vec2(x + low / n, y)).rgb;
+                    vec3 b = texture2D(uLut, vec2(x + high / n, y)).rgb;
+                    color.rgb = mix(a, b, slice - low);
+                }
+                gl_FragColor = color;
             }
         """
     }

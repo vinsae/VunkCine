@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -49,7 +50,12 @@ import com.lumora.pro.gallery.GalleryViewModel
 import com.lumora.pro.ui.theme.Lumora
 
 @Composable
-fun MediaViewer(entry: GalleryEntry, details: List<Pair<String, String>>?, viewModel: GalleryViewModel) {
+fun MediaViewer(
+    entry: GalleryEntry,
+    details: List<Pair<String, String>>?,
+    viewModel: GalleryViewModel,
+    onEdit: () -> Unit,
+) {
     val context = LocalContext.current
     var playing by remember(entry.key) { mutableStateOf(false) }
     var confirmDelete by remember(entry.key) { mutableStateOf(false) }
@@ -76,6 +82,7 @@ fun MediaViewer(entry: GalleryEntry, details: List<Pair<String, String>>?, viewM
             }
         }
         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            if (entry.type != EntryType.VIDEO) Action(Icons.Rounded.Palette, "Warna", onEdit)
             Action(Icons.Rounded.Info, "Info") { viewModel.showDetails(entry) }
             Action(Icons.Rounded.Share, "Bagikan") {
                 if (!share(context, entry)) viewModel.showMessage("Tidak ada aplikasi untuk berbagi")

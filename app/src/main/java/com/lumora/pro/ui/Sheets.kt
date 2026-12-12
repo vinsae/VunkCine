@@ -54,6 +54,27 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
+fun ColorSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> Unit) = Sheet(onDismiss) {
+    val color = state.color
+    SwitchRow("LUT aktif", color.enabled) { viewModel.changeColor(color.copy(enabled = it)) }
+    if (!color.enabled) return@Sheet
+
+    if (state.request.mode == CaptureMode.VIDEO) {
+        SwitchRow("Rekam LUT ke file video", color.bake) { viewModel.changeColor(color.copy(bake = it)) }
+    }
+    val status = when {
+        state.capabilities.lutRecorded -> "LUT ikut terekam di file video."
+        state.capabilities.lutShown -> "Hanya monitoring: file tetap warna asli."
+        else -> "Monitoring LUT tidak bisa bersamaan dengan Gyro Assisted. Ganti stabilisasi atau rekam ke file."
+    }
+    Text(status, color = Lumora.TextSecondary)
+    if (state.request.mode != CaptureMode.VIDEO) {
+        Text("Untuk menyimpan warna ke foto: buka di Galeri lalu pilih Warna.", color = Lumora.TextSecondary)
+    }
+    ColorControls(color, state.importedLuts, viewModel::changeColor, viewModel::importLut, viewModel::deleteLut)
+}
+
+@Composable
 fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> Unit) = Sheet(onDismiss) {
     val caps = state.capabilities
     val pro = state.pro

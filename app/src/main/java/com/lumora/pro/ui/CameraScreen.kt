@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
@@ -72,7 +73,7 @@ import com.lumora.pro.ui.theme.Lumora
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private enum class OpenSheet { NONE, PRO, SETTINGS, COMPATIBILITY }
+private enum class OpenSheet { NONE, PRO, COLOR, SETTINGS, COMPATIBILITY }
 
 @Composable
 fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
@@ -118,7 +119,12 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TopBar(state, viewModel, onSettings = { sheet = OpenSheet.SETTINGS })
+        TopBar(
+            state,
+            viewModel,
+            onColor = { sheet = OpenSheet.COLOR },
+            onSettings = { sheet = OpenSheet.SETTINGS },
+        )
 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val ratio = if (state.request.mode == CaptureMode.VIDEO) 9f / 16f else 3f / 4f
@@ -171,6 +177,7 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
 
     when (sheet) {
         OpenSheet.PRO -> ProSheet(state, viewModel) { sheet = OpenSheet.NONE }
+        OpenSheet.COLOR -> ColorSheet(state, viewModel) { sheet = OpenSheet.NONE }
         OpenSheet.SETTINGS -> SettingsSheet(
             state,
             viewModel,
@@ -185,7 +192,12 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
 }
 
 @Composable
-private fun TopBar(state: CameraUiState, viewModel: CameraViewModel, onSettings: () -> Unit) {
+private fun TopBar(
+    state: CameraUiState,
+    viewModel: CameraViewModel,
+    onColor: () -> Unit,
+    onSettings: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "LUMORA",
@@ -209,6 +221,9 @@ private fun TopBar(state: CameraUiState, viewModel: CameraViewModel, onSettings:
                 viewModel.changeRequest { it.copy(lens = if (it.lens == Lens.BACK) Lens.FRONT else Lens.BACK) }
             }) { Icon(Icons.Rounded.Cameraswitch, "Ganti kamera", tint = Lumora.TextPrimary) }
         }
+        IconButton(onClick = onColor) {
+            Icon(Icons.Rounded.Palette, "Warna", tint = Lumora.TextPrimary)
+        }
         IconButton(onClick = onSettings) {
             Icon(Icons.Rounded.Settings, "Pengaturan", tint = Lumora.TextPrimary)
         }
@@ -230,6 +245,8 @@ private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick:
         } else if (state.request.mode == CaptureMode.PHOTO && state.request.raw && state.capabilities.rawSupported) {
             add("FORMAT" to "RAW+JPG")
         }
+        if (state.capabilities.lutRecorded) add("LUT" to "REKAM")
+        else if (state.capabilities.lutShown) add("LUT" to "MONITOR")
     }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).horizontalScroll(rememberScrollState())

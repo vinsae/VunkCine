@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.media.MediaActionSound
+import android.net.Uri
 import android.os.PowerManager
 import android.view.Surface
 import androidx.camera.core.MeteringPoint
@@ -15,8 +16,11 @@ import androidx.lifecycle.viewModelScope
 import com.lumora.pro.camera.capture.Capturer
 import com.lumora.pro.camera.capture.RecordingEvent
 import com.lumora.pro.camera.controls.ManualControls
+import com.lumora.pro.color.ColorRepository
+import com.lumora.pro.color.ColorSettings
 import com.lumora.pro.device.CompatibilityReport
 import com.lumora.pro.device.DeviceScanner
+import com.lumora.pro.effects.LutImage
 import com.lumora.pro.sensors.TiltSensor
 import com.lumora.pro.settings.Preferences
 import com.lumora.pro.settings.SettingsRepository
@@ -25,6 +29,7 @@ import com.lumora.pro.storage.MediaItem
 import com.lumora.pro.storage.MediaStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -39,6 +44,8 @@ data class CameraUiState(
     val capabilities: CameraCapabilities = CameraCapabilities(),
     val pro: ProSettings = ProSettings(),
     val strength: StabilizerStrength = StabilizerStrength.MEDIUM,
+    val color: ColorSettings = ColorSettings(),
+    val importedLuts: List<String> = emptyList(),
     val flash: FlashMode = FlashMode.OFF,
     val zoom: Float = 1f,
     val exposureCompensation: Int = 0,
@@ -60,9 +67,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val scanner = DeviceScanner(application)
     private val sound = MediaActionSound()
 
-    private val _state = MutableStateFlow(
-        CameraUiState(settings.loadCamera(), settings.loadPreferences(), strength = settings.loadStrength()),
-    )
+    private val colors = ColorRepository(application)
+    private var lutJob: Job? = null
+
+    private val _state = MutableStateFlow(initialState())
     val state = _state.asStateFlow()
 
     /** Separate flows: these change often and should not redraw the whole screen. */
@@ -91,7 +99,74 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (status >= PowerManager.THERMAL_STATUS_SEVERE) showMessage("HP terlalu panas, hentikan sementara")
     }
 
+    private fun initialState(): CameraUiState {
+        val color = colors.load()
+        return CameraUiState(
+            request = settings.loadCamera().copy(lut = color.enabled, bakeLut = color.bake),
+            preferences = settings.loadPreferences(),
+            strength = settings.loadStrength(),
+            color = color,
+            importedLuts = colors.importedNames(),
+        )
+    }
+
+    fun changeColor(value: ColorSettings) {
+        val old = _state.value.color
+        val rebind = value.enabled != old.enabled || value.bake != old.bake
+        if (rebind && (_state.value.isRecording || _state.value.capturing)) {
+            return showMessage("Hentikan rekaman dulu")
+        }
+        colors.save(value)
+        _state.update { it.copy(color = value) }
+        if (rebind) changeRequest { it.copy(lut = value.enabled, bakeLut = value.bake) }
+        rebuildLut()
+    }
+
+    fun importLut(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val name = withContext(Dispatchers.IO) { colors.import(uri) }
+                _state.update { it.copy(importedLuts = colors.importedNames()) }
+                changeColor(_state.value.color.copy(importedLut = name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Import LUT gagal: ${e.message}")
+            }
+        }
+    }
+
+    fun deleteLut(name: String) {
+        colors.delete(name)
+        _state.update { it.copy(importedLuts = colors.importedNames()) }
+        changeColor(_state.value.color.copy(importedLut = null))
+    }
+
+    /** Builds off the main thread; a newer change cancels the previous build. */
+    private fun rebuildLut() {
+        val wanted = _state.value.color
+        lutJob?.cancel()
+        if (!wanted.enabled) {
+            session.processor.lut = null
+            return
+        }
+        lutJob = viewModelScope.launch {
+            try {
+                val image = withContext(Dispatchers.Default) {
+                    colors.build(wanted).let { LutImage(it.toAtlas(), it.size) }
+                }
+                session.processor.lut = image
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                session.processor.lut = null
+                showMessage("LUT gagal dibuat: ${e.message}")
+            }
+        }
+    }
+
     init {
+        rebuildLut()
         session.processor.strength = _state.value.strength
         power.addThermalStatusListener(ContextCompat.getMainExecutor(application), thermalListener)
         refreshGallery()

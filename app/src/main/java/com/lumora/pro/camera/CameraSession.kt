@@ -15,6 +15,7 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
@@ -124,13 +125,24 @@ class CameraSession(
         val group = UseCaseGroup.Builder().addUseCase(preview)
         imageCapture?.let { group.addUseCase(it) }
         videoCapture?.let { group.addUseCase(it) }
-        if (active == StabilizationMode.GYRO) group.addEffect(processor.createEffect())
+        // One effect only: covering the video stream means the LUT lands in the file too.
+        val gyroActive = active == StabilizationMode.GYRO
+        val recordLut = isVideo && request.lut && request.bakeLut
+        val showLut = request.lut && (recordLut || !gyroActive)
+        processor.lutAllowed = showLut
+        when {
+            gyroActive || recordLut ->
+                group.addEffect(processor.createEffect(CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE))
+            showLut -> group.addEffect(processor.createEffect(CameraEffect.PREVIEW))
+        }
         val camera = cameras.bindToLifecycle(owner, selector, group.build())
         val capabilities = readCapabilities(camera, resolutions, frameRates).copy(
             hardwareStabilization = hardware,
             gyroStabilization = gyro,
             activeStabilization = active,
             rawSupported = rawSupported,
+            lutShown = showLut,
+            lutRecorded = recordLut,
         )
         processor.setGyro(if (active == StabilizationMode.GYRO) readGyroConfig(camera) else null)
         return BoundCamera(

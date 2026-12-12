@@ -26,6 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +58,18 @@ fun GalleryScreen(onClose: () -> Unit, viewModel: GalleryViewModel = viewModel()
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         val open = state.open
-        if (open != null) {
-            MediaViewer(open, state.details, viewModel)
+        var editing by rememberSaveable(state.openKey) { mutableStateOf(false) }
+        if (open != null && editing) {
+            PhotoEditorScreen(open.primary, onClose = { saved ->
+                editing = false
+                if (saved) {
+                    viewModel.open(null)
+                    viewModel.load()
+                    viewModel.showMessage("Salinan berwarna tersimpan")
+                }
+            })
+        } else if (open != null) {
+            MediaViewer(open, state.details, viewModel, onEdit = { editing = true })
         } else {
             Column(Modifier.fillMaxSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
