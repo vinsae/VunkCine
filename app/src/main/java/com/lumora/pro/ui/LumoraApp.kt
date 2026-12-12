@@ -18,6 +18,7 @@ fun LumoraApp(camera: CameraViewModel = viewModel()) {
         val close = {
             showGallery = false
             camera.refreshGallery()
+            camera.refreshLuts()
         }
         BackHandler(onBack = close)
         GalleryScreen(onClose = close)

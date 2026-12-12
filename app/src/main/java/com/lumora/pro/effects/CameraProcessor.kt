@@ -85,6 +85,13 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
         if (config != null) gyro.start() else gyro.stop()
     }
 
+    /** Stops the sensor while the app is in the background. */
+    fun pause() = gyro.stop()
+
+    fun resume() {
+        if (gyroConfig != null) gyro.start()
+    }
+
     /** A new effect wrapping this processor, for one camera binding. */
     fun createEffect(targets: Int): CameraEffect = object : CameraEffect(
         targets,

@@ -21,6 +21,8 @@ import com.lumora.pro.color.ColorSettings
 import com.lumora.pro.device.CompatibilityReport
 import com.lumora.pro.device.DeviceScanner
 import com.lumora.pro.effects.LutImage
+import com.lumora.pro.gallery.GalleryRepository
+import com.lumora.pro.gallery.formatSize
 import com.lumora.pro.sensors.TiltSensor
 import com.lumora.pro.settings.Preferences
 import com.lumora.pro.settings.SettingsRepository
@@ -55,6 +57,7 @@ data class CameraUiState(
     val hasFrontCamera: Boolean = false,
     val lastMedia: MediaItem? = null,
     val report: CompatibilityReport? = null,
+    val storageInfo: String? = null,
     val message: String? = null,
 ) {
     val isRecording: Boolean get() = recordingSeconds != null
@@ -211,11 +214,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(ready = false) }
     }
 
-    fun onResume() = tilt.start()
+    fun onResume() {
+        tilt.start()
+        session.processor.resume()
+    }
 
     fun onPause() {
         tilt.stop()
         capturer.stopRecording()
+        session.processor.pause()
     }
 
     fun changeRequest(transform: (BindRequest) -> BindRequest) {
@@ -312,6 +319,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showMessage("Pemeriksaan perangkat gagal: ${e.message}")
             }
         }
+    }
+
+    fun consumeFirstLaunch() = settings.consumeFirstLaunch()
+
+    fun refreshStorageInfo() {
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching {
+                    val entries = GalleryRepository(getApplication()).list()
+                    val used = entries.sumOf { entry -> entry.files.sumOf { it.sizeBytes } }
+                    "${entries.size} item, ${formatSize(used)} · sisa ${formatSize(storage.freeBytes())}"
+                }.getOrNull()
+            }
+            _state.update { it.copy(storageInfo = info ?: "Tidak bisa dihitung") }
+        }
+    }
+
+    /** Picks up LUTs imported or removed outside this screen. */
+    fun refreshLuts() {
+        val names = colors.importedNames()
+        _state.update { it.copy(importedLuts = names) }
     }
 
     fun showMessage(message: String): Unit = _state.update { it.copy(message = message) }

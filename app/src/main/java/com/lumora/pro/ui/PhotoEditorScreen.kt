@@ -31,7 +31,13 @@ import com.lumora.pro.ui.theme.Lumora
 fun PhotoEditorScreen(photo: MediaFile, onClose: (saved: Boolean) -> Unit, viewModel: EditorViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(photo.id) { viewModel.start(photo) }
-    LaunchedEffect(state.saved) { if (state.saved) onClose(true) }
+    LaunchedEffect(state.saved) {
+        // Read the source of truth: the collected state can still hold the previous photo's result.
+        if (viewModel.state.value.saved) {
+            viewModel.consumeSaved()
+            onClose(true)
+        }
+    }
     BackHandler { onClose(false) }
 
     Column(Modifier.fillMaxSize()) {

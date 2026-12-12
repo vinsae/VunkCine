@@ -48,6 +48,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun consumeSaved() = _state.update { it.copy(saved = false) }
+
     fun change(settings: ColorSettings) {
         _state.update { it.copy(settings = settings) }
         render()

@@ -17,6 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,6 +64,7 @@ fun ColorSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -
         SwitchRow("Rekam LUT ke file video", color.bake) { viewModel.changeColor(color.copy(bake = it)) }
     }
     val status = when {
+        !state.ready -> "Menyiapkan…"
         state.capabilities.lutRecorded -> "LUT ikut terekam di file video."
         state.capabilities.lutShown -> "Hanya monitoring: file tetap warna asli."
         else -> "Monitoring LUT tidak bisa bersamaan dengan Gyro Assisted. Ganti stabilisasi atau rekam ke file."
@@ -248,7 +250,10 @@ fun SettingsSheet(
     Label("Kamera")
     SwitchRow("Grid", preferences.grid) { on -> viewModel.changePreferences { it.copy(grid = on) } }
     SwitchRow("Horizon level", preferences.level) { on -> viewModel.changePreferences { it.copy(level = on) } }
+    Text("Kamera, mode, resolusi, dan FPS terakhir diingat otomatis.", color = Lumora.TextSecondary)
     Label("Penyimpanan: DCIM/LUMORA")
+    LaunchedEffect(Unit) { viewModel.refreshStorageInfo() }
+    Text(state.storageInfo ?: "Menghitung…", color = Lumora.TextSecondary)
     Label("Tentang")
     Text("LUMORA PRO ${BuildConfig.VERSION_NAME}")
     Text("Semua data tetap di perangkat. Tanpa akun dan tanpa internet.", color = Lumora.TextSecondary)

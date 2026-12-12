@@ -17,6 +17,7 @@ import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -52,7 +53,7 @@ class BoundCamera(
 class CameraSession(
     private val context: Context,
     private val onExposure: (LiveExposure) -> Unit,
-    onError: (String) -> Unit,
+    private val onError: (String) -> Unit,
 ) {
     private var provider: ProcessCameraProvider? = null
     private var lastReportMs = 0L
@@ -136,6 +137,7 @@ class CameraSession(
             showLut -> group.addEffect(processor.createEffect(CameraEffect.PREVIEW))
         }
         val camera = cameras.bindToLifecycle(owner, selector, group.build())
+        observeErrors(owner, camera)
         val capabilities = readCapabilities(camera, resolutions, frameRates).copy(
             hardwareStabilization = hardware,
             gyroStabilization = gyro,
@@ -153,6 +155,26 @@ class CameraSession(
             hasFrontCamera = hasFront && hasBack,
             request = request,
         )
+    }
+
+    /** Reports problems that happen after binding, such as another app taking the camera. */
+    private fun observeErrors(owner: LifecycleOwner, camera: Camera) {
+        val cameraState = camera.cameraInfo.cameraState
+        cameraState.removeObservers(owner)
+        cameraState.observe(owner) { state ->
+            val error = state.error ?: return@observe
+            onError(
+                when (error.code) {
+                    CameraState.ERROR_CAMERA_IN_USE,
+                    CameraState.ERROR_MAX_CAMERAS_IN_USE -> "Kamera sedang dipakai aplikasi lain"
+                    CameraState.ERROR_CAMERA_DISABLED -> "Kamera dinonaktifkan oleh sistem"
+                    CameraState.ERROR_DO_NOT_DISTURB_MODE_ENABLED -> "Matikan mode Jangan Ganggu lalu buka lagi"
+                    CameraState.ERROR_STREAM_CONFIG -> "Kombinasi pengaturan ini tidak didukung kamera"
+                    CameraState.ERROR_CAMERA_FATAL_ERROR -> "Kamera bermasalah, coba restart HP"
+                    else -> "Kamera terganggu, mencoba lagi"
+                },
+            )
+        }
     }
 
     fun unbind() {

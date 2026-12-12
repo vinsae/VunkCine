@@ -96,6 +96,12 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
         viewModel.bind(owner, previewView.surfaceProvider, state.request)
     }
     DisposableEffect(owner) { onDispose { viewModel.unbind() } }
+    LaunchedEffect(Unit) {
+        if (viewModel.consumeFirstLaunch()) {
+            viewModel.scanDevice()
+            sheet = OpenSheet.COMPATIBILITY
+        }
+    }
     LifecycleResumeEffect(viewModel) {
         viewModel.onResume()
         onPauseOrDispose { viewModel.onPause() }

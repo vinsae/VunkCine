@@ -19,6 +19,13 @@ data class Preferences(
 class SettingsRepository(context: Context) {
     private val store = context.getSharedPreferences("lumora", Context.MODE_PRIVATE)
 
+    /** True only the first time it is called after installing. */
+    fun consumeFirstLaunch(): Boolean {
+        val first = !store.getBoolean("launched", false)
+        if (first) store.edit().putBoolean("launched", true).apply()
+        return first
+    }
+
     fun loadPreferences() = Preferences(
         grid = store.getBoolean("grid", true),
         level = store.getBoolean("level", true),
