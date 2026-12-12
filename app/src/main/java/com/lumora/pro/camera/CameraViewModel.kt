@@ -1,0 +1,307 @@
+package com.lumora.pro.camera
+
+import android.Manifest
+import android.app.Application
+import android.content.pm.PackageManager
+import android.media.MediaActionSound
+import android.os.PowerManager
+import android.view.Surface
+import androidx.camera.core.MeteringPoint
+import androidx.camera.core.Preview
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.viewModelScope
+import com.lumora.pro.camera.capture.Capturer
+import com.lumora.pro.camera.capture.RecordingEvent
+import com.lumora.pro.camera.controls.ManualControls
+import com.lumora.pro.device.CompatibilityReport
+import com.lumora.pro.device.DeviceScanner
+import com.lumora.pro.sensors.TiltSensor
+import com.lumora.pro.settings.Preferences
+import com.lumora.pro.settings.SettingsRepository
+import com.lumora.pro.storage.MediaItem
+import com.lumora.pro.storage.MediaStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class CameraUiState(
+    val request: BindRequest,
+    val preferences: Preferences,
+    val capabilities: CameraCapabilities = CameraCapabilities(),
+    val pro: ProSettings = ProSettings(),
+    val flash: FlashMode = FlashMode.OFF,
+    val zoom: Float = 1f,
+    val exposureCompensation: Int = 0,
+    val ready: Boolean = false,
+    val capturing: Boolean = false,
+    val recordingSeconds: Int? = null,
+    val hasFrontCamera: Boolean = false,
+    val lastMedia: MediaItem? = null,
+    val report: CompatibilityReport? = null,
+    val message: String? = null,
+) {
+    val isRecording: Boolean get() = recordingSeconds != null
+}
+
+class CameraViewModel(application: Application) : AndroidViewModel(application) {
+    private val settings = SettingsRepository(application)
+    private val storage = MediaStorage(application)
+    private val capturer = Capturer(application, storage)
+    private val scanner = DeviceScanner(application)
+    private val sound = MediaActionSound()
+
+    private val _state = MutableStateFlow(CameraUiState(settings.loadCamera(), settings.loadPreferences()))
+    val state = _state.asStateFlow()
+
+    /** Separate flows: these change often and should not redraw the whole screen. */
+    private val _exposure = MutableStateFlow(LiveExposure())
+    val exposure = _exposure.asStateFlow()
+    private val _level = MutableStateFlow<Float?>(null)
+    val level = _level.asStateFlow()
+
+    private val session = CameraSession(application) { _exposure.value = it }
+    private var bound: BoundCamera? = null
+    private val bindMutex = Mutex()
+    private var rotation = Surface.ROTATION_0
+
+    private val tilt = TiltSensor(application) { newRotation, degrees ->
+        _level.value = degrees
+        if (newRotation != null && newRotation != rotation) {
+            rotation = newRotation
+            bound?.imageCapture?.targetRotation = newRotation
+            // The orientation of a video is fixed once recording starts.
+            if (!capturer.isRecording) bound?.videoCapture?.targetRotation = newRotation
+        }
+    }
+
+    private val power = application.getSystemService(PowerManager::class.java)
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        if (status >= PowerManager.THERMAL_STATUS_SEVERE) showMessage("HP terlalu panas, hentikan sementara")
+    }
+
+    init {
+        power.addThermalStatusListener(ContextCompat.getMainExecutor(application), thermalListener)
+        refreshGallery()
+    }
+
+    suspend fun bind(owner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider, request: BindRequest) {
+        bindMutex.withLock {
+            _state.update { it.copy(ready = false) }
+            bound = null
+            try {
+                val result = session.bind(owner, surfaceProvider, request, rotation)
+                bound = result
+                val caps = result.capabilities
+                _state.update {
+                    it.copy(
+                        request = result.request,
+                        capabilities = caps,
+                        hasFrontCamera = result.hasFrontCamera,
+                        ready = true,
+                        zoom = 1f.coerceIn(caps.minZoom, caps.maxZoom),
+                        exposureCompensation = 0,
+                    )
+                }
+                settings.saveCamera(result.request)
+                applyControls()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Kamera gagal dibuka: ${e.message}. Coba turunkan resolusi atau FPS.")
+            }
+        }
+    }
+
+    fun unbind() {
+        capturer.stopRecording()
+        bound = null
+        session.unbind()
+        _state.update { it.copy(ready = false) }
+    }
+
+    fun onResume() = tilt.start()
+
+    fun onPause() {
+        tilt.stop()
+        capturer.stopRecording()
+    }
+
+    fun changeRequest(transform: (BindRequest) -> BindRequest) {
+        if (_state.value.isRecording) return showMessage("Hentikan rekaman dulu")
+        val old = _state.value.request
+        val new = transform(old)
+        // Manual values from one lens are meaningless on another.
+        val pro = if (new.lens != old.lens) ProSettings() else _state.value.pro
+        // Flash modes differ between photo (auto/on/off) and video (torch).
+        val flash = if (new.mode != old.mode || new.lens != old.lens) FlashMode.OFF else _state.value.flash
+        _state.update { it.copy(request = new, pro = pro, flash = flash) }
+        settings.saveCamera(new)
+    }
+
+    fun changePro(transform: (ProSettings) -> ProSettings) {
+        _state.update { it.copy(pro = transform(it.pro)) }
+        applyControls()
+    }
+
+    /** Switches between automatic exposure and manual, starting from the current sensor values. */
+    fun toggleManualExposure() {
+        val caps = _state.value.capabilities
+        val isoRange = caps.isoRange ?: return
+        val exposureRange = caps.exposureRangeNs ?: return
+        val live = _exposure.value
+        changePro {
+            if (it.manualExposure) {
+                it.copy(iso = null, exposureNs = null)
+            } else {
+                it.copy(
+                    iso = (live.iso ?: DEFAULT_ISO).coerceIn(isoRange.first, isoRange.last),
+                    exposureNs = (live.exposureNs ?: DEFAULT_EXPOSURE_NS)
+                        .coerceIn(exposureRange.first, exposureRange.last),
+                )
+            }
+        }
+    }
+
+    fun changePreferences(transform: (Preferences) -> Preferences) {
+        val new = transform(_state.value.preferences)
+        settings.savePreferences(new)
+        _state.update { it.copy(preferences = new) }
+    }
+
+    fun cycleFlash() {
+        val current = _state.value
+        val next = if (current.request.mode == CaptureMode.VIDEO) {
+            if (current.flash == FlashMode.ON) FlashMode.OFF else FlashMode.ON
+        } else {
+            FlashMode.entries[(current.flash.ordinal + 1) % FlashMode.entries.size]
+        }
+        _state.update { it.copy(flash = next) }
+        applyControls()
+    }
+
+    fun zoomBy(factor: Float) {
+        val camera = bound?.camera ?: return
+        val caps = _state.value.capabilities
+        val zoom = (_state.value.zoom * factor).coerceIn(caps.minZoom, caps.maxZoom)
+        camera.cameraControl.setZoomRatio(zoom)
+        _state.update { it.copy(zoom = zoom) }
+    }
+
+    fun focusAt(point: MeteringPoint) {
+        val camera = bound?.camera ?: return
+        if (_state.value.pro.focusDistance == null) session.focus(camera, point)
+    }
+
+    fun setExposureCompensation(index: Int) {
+        val camera = bound?.camera ?: return
+        camera.cameraControl.setExposureCompensationIndex(index)
+        _state.update { it.copy(exposureCompensation = index) }
+    }
+
+    fun onShutter() {
+        val current = _state.value
+        val camera = bound ?: return
+        if (!current.ready) return
+        if (current.request.mode == CaptureMode.PHOTO) takePhoto(camera, current) else toggleRecording(camera, current)
+    }
+
+    fun scanDevice() {
+        viewModelScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) { scanner.scan() }
+                _state.update { it.copy(report = report) }
+            } catch (e: Exception) {
+                showMessage("Pemeriksaan perangkat gagal: ${e.message}")
+            }
+        }
+    }
+
+    fun showMessage(message: String) = _state.update { it.copy(message = message) }
+
+    fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    private fun takePhoto(camera: BoundCamera, current: CameraUiState) {
+        val imageCapture = camera.imageCapture ?: return
+        if (current.capturing) return
+        _state.update { it.copy(capturing = true) }
+        if (current.preferences.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        try {
+            capturer.takePhoto(imageCapture) { error ->
+                _state.update { it.copy(capturing = false, message = error ?: "Foto tersimpan") }
+                if (error == null) refreshGallery()
+            }
+        } catch (e: Exception) {
+            _state.update { it.copy(capturing = false, message = "Foto gagal: ${e.message}") }
+        }
+    }
+
+    private fun toggleRecording(camera: BoundCamera, current: CameraUiState) {
+        if (capturer.isRecording) {
+            capturer.stopRecording()
+            return
+        }
+        val videoCapture = camera.videoCapture ?: return
+        val audio = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        try {
+            capturer.startRecording(videoCapture, audio) { event ->
+                when (event) {
+                    is RecordingEvent.Progress -> _state.update { it.copy(recordingSeconds = event.seconds) }
+                    is RecordingEvent.Finished -> {
+                        _state.update { it.copy(recordingSeconds = null, message = event.message) }
+                        if (event.saved) refreshGallery()
+                    }
+                }
+            }
+            _state.update {
+                it.copy(recordingSeconds = 0, message = if (audio) null else "Merekam tanpa suara")
+            }
+        } catch (e: Exception) {
+            showMessage("Gagal mulai merekam: ${e.message}")
+        }
+    }
+
+    private fun applyControls() {
+        val camera = bound ?: return
+        val current = _state.value
+        try {
+            val videoFps = current.request.fps.takeIf { current.request.mode == CaptureMode.VIDEO }
+            ManualControls.apply(camera.camera, current.pro, current.capabilities, videoFps)
+            camera.imageCapture?.flashMode = current.flash.imageCaptureMode
+            if (current.capabilities.hasFlash) {
+                camera.camera.cameraControl.enableTorch(
+                    current.request.mode == CaptureMode.VIDEO && current.flash == FlashMode.ON,
+                )
+            }
+        } catch (e: Exception) {
+            showMessage("Pengaturan kamera gagal: ${e.message}")
+        }
+    }
+
+    private fun refreshGallery() {
+        viewModelScope.launch {
+            val latest = withContext(Dispatchers.IO) { runCatching { storage.latest() }.getOrNull() }
+            _state.update { it.copy(lastMedia = latest) }
+        }
+    }
+
+    override fun onCleared() {
+        power.removeThermalStatusListener(thermalListener)
+        tilt.stop()
+        capturer.stopRecording()
+        sound.release()
+    }
+
+    private companion object {
+        const val DEFAULT_ISO = 200
+        const val DEFAULT_EXPOSURE_NS = 16_666_667L
+    }
+}

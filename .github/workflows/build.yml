@@ -30,6 +30,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VunkCine-debug
+          name: LumoraPro-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

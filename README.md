@@ -1,50 +1,57 @@
-# Vunk Cine
+# LUMORA PRO
 
-Kamera video manual untuk Android dengan stabilisasi elektronik berbasis giroskop.
+Kamera Android native (Kotlin, Jetpack Compose, CameraX + Camera2 interop). Offline, tanpa akun.
 
-> Status: versi awal. **Belum pernah dikompilasi atau dites di HP.** Siapkan waktu untuk memperbaiki error build pertama.
-
-## Arsitektur
-
-```
-UI (Compose)  ->  CameraViewModel  ->  CameraEngine
-                                        |-- CameraController (Camera2)
-                                        |-- GyroSource -> OrientationTrack -> Stabilizer
-                                        |-- RenderPipeline (OpenGL) -> preview + encoder
-                                        |-- VideoRecorder (MediaRecorder + MediaStore)
-```
-
-| Folder (`app/src/main/java/com/vunk/cine`) | Isi |
-|---|---|
-| `ui/` | Layar, kontrol, ViewModel |
-| `camera/` | Camera2, kemampuan perangkat, engine |
-| `core/` | Matematika stabilisasi (Kotlin murni, ada unit test) |
-| `gl/`, `sensor/`, `recording/` | Render, giroskop, rekam |
+> Status: Phase 1. Dikompilasi oleh GitHub Actions; **belum dites di HP**.
 
 ## Build
 
-1. Pakai Android Studio terbaru yang mendukung AGP 9.5, dengan SDK Platform 37.
-2. Gradle wrapper **tidak disertakan**. Kalau Gradle 9.6+ sudah terpasang, jalankan di folder proyek:
-   `gradle wrapper --gradle-version 9.6.0`
-3. Buka folder proyek di Android Studio, tunggu Gradle sync.
-4. Jalankan unit test: `./gradlew testDebugUnitTest`
-5. Colok HP (Android 10+), aktifkan USB debugging, klik Run. Jangan pakai emulator untuk menguji stabilisasi.
+Push ke branch `main`, buka tab **Actions**, unduh artifact **LumoraPro-debug**.
+Lokal: JDK 17+, Android SDK 37, Gradle 9.6 → `gradle testDebugUnitTest assembleDebug`.
 
-## Tes pertama di HP
+## Struktur (`app/src/main/java/com/lumora/pro`)
 
-1. Rekam 10 detik sambil jalan dengan Stab mati, lalu ulangi dengan Gyro EIS.
-2. Kalau Gyro EIS malah membuat goyang **lebih parah**, sumbu atau timestamp di HP itu tidak cocok. Catat merek dan tipenya.
-3. Coba goyang cepat kiri-kanan dan atas-bawah, cek apakah ada gambar "jelly".
-4. Pastikan preview tegak (tidak miring atau terbalik) saat HP landscape dengan bagian atas di kiri.
+| Folder | Isi |
+|---|---|
+| `ui/` | Layar kamera, viewfinder, bottom sheet, tema |
+| `camera/` | ViewModel, sesi CameraX, model |
+| `camera/controls/` | Kontrol manual (Camera2 interop) |
+| `camera/capture/` | Foto dan video |
+| `sensors/`, `device/`, `settings/`, `storage/` | Level, pemindai perangkat, preferensi, MediaStore |
+| `stabilization/` | Matematika EIS giroskop (disiapkan untuk Phase 3, belum dipakai UI) |
 
-## Batasan dan edge case
+## Fitur
 
-- **Tanpa giroskop** Gyro EIS tidak tersedia. Banyak HP murah tidak punya sensor ini.
-- EIS memotong gambar 10-25% dan **tidak bisa menghilangkan motion blur**. Untuk handheld pakai shutter 1/100 atau lebih cepat kalau cahaya cukup.
-- Di Indonesia (listrik 50 Hz), shutter 1/50 atau 1/100 mengurangi flicker lampu.
-- ISO, shutter, fokus manual, dan profil Flat bergantung pada dukungan Camera2 di HP.
-- "Flat" adalah kurva tone, bukan log 10-bit.
-- Hanya kamera belakang utama, orientasi landscape satu arah (bagian atas HP di kiri).
-- Stabilisasi memakai filter kausal (tanpa lookahead), jadi belum sehalus gimbal.
-- Panjang fokus diambil dari data perangkat. Kalau datanya tidak akurat, koreksi bisa kurang atau berlebih.
-- Telepon masuk atau pindah aplikasi akan menghentikan dan menyimpan rekaman.
+| Fitur | Status | Syarat perangkat |
+|---|---|---|
+| Foto, video, ganti kamera, flash, zoom, tap fokus | Ada | Flash/kamera depan jika tersedia |
+| Grid, horizon level, rotasi otomatis hasil | Ada | Akselerometer |
+| ISO, shutter, fokus manual | Ada | Camera2 `MANUAL_SENSOR` |
+| White balance, kompensasi exposure | Ada | Dukungan kamera |
+| Resolusi, FPS, bitrate | Ada | Sesuai kemampuan kamera |
+| Stabilisasi video bawaan | Ada | Dukungan CameraX/HP |
+| Pemindai kompatibilitas | Ada | - |
+| RAW/DNG | Belum (Phase 2) | `RAW` |
+| Gyro Assisted, Post Stabilization | Belum (Phase 3) | Giroskop |
+| Live Photo | Belum (Phase 4) | - |
+| LUT, preset, editor, galeri lengkap | Belum (Phase 4-5) | - |
+
+Mode atau tombol untuk fitur yang belum ada sengaja tidak ditampilkan.
+
+## Checklist tes di HP
+
+- [ ] Izin kamera, preview muncul
+- [ ] Foto tersimpan di `DCIM/LUMORA`, orientasi benar saat HP miring
+- [ ] Video dengan suara, lalu dengan izin mikrofon ditolak
+- [ ] Ganti kamera dan mode beberapa kali
+- [ ] Pinch zoom, tap fokus
+- [ ] ISO/shutter manual lalu kembali Auto
+- [ ] Tiap resolusi dan FPS
+- [ ] Tekan Home saat merekam, video tetap tersimpan
+
+## Catatan
+
+- Di listrik 50 Hz, shutter 1/50 atau 1/100 mengurangi flicker.
+- Orientasi aplikasi dikunci portrait; hasil foto/video mengikuti posisi HP.
+- Thumbnail galeri dibuka dengan aplikasi galeri bawaan.
+- Ikon aplikasi masih ikon sementara.

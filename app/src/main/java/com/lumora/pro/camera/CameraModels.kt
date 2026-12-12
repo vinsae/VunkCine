@@ -1,0 +1,75 @@
+package com.lumora.pro.camera
+
+import android.hardware.camera2.CameraMetadata
+import androidx.camera.core.ImageCapture
+import androidx.camera.video.Quality
+
+enum class CaptureMode(val label: String) { PHOTO("FOTO"), VIDEO("VIDEO") }
+
+enum class Lens { BACK, FRONT }
+
+enum class VideoResolution(val label: String, val quality: Quality) {
+    HD("720p", Quality.HD),
+    FHD("1080p", Quality.FHD),
+    UHD("4K", Quality.UHD),
+}
+
+enum class FlashMode(val imageCaptureMode: Int) {
+    OFF(ImageCapture.FLASH_MODE_OFF),
+    AUTO(ImageCapture.FLASH_MODE_AUTO),
+    ON(ImageCapture.FLASH_MODE_ON),
+}
+
+enum class WhiteBalance(val label: String, val awbMode: Int) {
+    AUTO("Auto", CameraMetadata.CONTROL_AWB_MODE_AUTO),
+    DAYLIGHT("Siang", CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT),
+    CLOUDY("Mendung", CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT),
+    TUNGSTEN("Tungsten", CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT),
+    FLUORESCENT("Neon", CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT),
+}
+
+/** Manual controls. Null means automatic. ISO and shutter are manual together. */
+data class ProSettings(
+    val iso: Int? = null,
+    val exposureNs: Long? = null,
+    /** Diopters: 0 is infinity. */
+    val focusDistance: Float? = null,
+    val whiteBalance: WhiteBalance = WhiteBalance.AUTO,
+) {
+    val manualExposure: Boolean get() = iso != null && exposureNs != null
+}
+
+/** Everything that requires the CameraX use cases to be rebound when it changes. */
+data class BindRequest(
+    val lens: Lens,
+    val mode: CaptureMode,
+    val resolution: VideoResolution,
+    val fps: Int,
+    /** 0 lets the encoder choose. */
+    val bitrateMbps: Int,
+    val stabilization: Boolean,
+)
+
+/** What the bound camera can actually do, read from the device. */
+data class CameraCapabilities(
+    val hasFlash: Boolean = false,
+    val minZoom: Float = 1f,
+    val maxZoom: Float = 1f,
+    val isoRange: IntRange? = null,
+    val exposureRangeNs: LongRange? = null,
+    val minFocusDistance: Float = 0f,
+    val whiteBalances: List<WhiteBalance> = listOf(WhiteBalance.AUTO),
+    val resolutions: List<VideoResolution> = emptyList(),
+    val frameRates: List<Int> = emptyList(),
+    val videoStabilization: Boolean = false,
+    val evRange: IntRange = 0..0,
+    val evStep: Float = 0f,
+)
+
+/** Values reported by the sensor for recent frames. */
+data class LiveExposure(val iso: Int? = null, val exposureNs: Long? = null)
+
+fun formatShutter(exposureNs: Long): String {
+    val seconds = exposureNs / 1e9
+    return if (seconds >= 1) "${Math.round(seconds)}s" else "1/${Math.round(1 / seconds)}"
+}

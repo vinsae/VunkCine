@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VunkCine"
+rootProject.name = "LumoraPro"
 include(":app")
