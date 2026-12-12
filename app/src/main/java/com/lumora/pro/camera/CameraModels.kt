@@ -2,9 +2,11 @@ package com.lumora.pro.camera
 
 import android.hardware.camera2.CameraMetadata
 import androidx.camera.core.ImageCapture
+import androidx.camera.extensions.ExtensionMode
 import androidx.camera.video.Quality
 
-enum class CaptureMode(val label: String) { PHOTO("FOTO"),
+enum class CaptureMode(val label: String) {
+    PHOTO("FOTO"),
     VIDEO("VIDEO"),
     LIVE("LIVE PHOTO"),
 }
@@ -49,6 +51,14 @@ enum class StabilizationMode(val label: String) {
     OFF("Mati"),
 }
 
+/** Multi-frame processing provided by the phone maker, for still photos. */
+enum class Enhance(val label: String, val extensionMode: Int) {
+    OFF("Mati", ExtensionMode.NONE),
+    AUTO("Auto", ExtensionMode.AUTO),
+    HDR("HDR", ExtensionMode.HDR),
+    NIGHT("Malam", ExtensionMode.NIGHT),
+}
+
 /** Everything that requires the CameraX use cases to be rebound when it changes. */
 data class BindRequest(
     val lens: Lens,
@@ -64,6 +74,9 @@ data class BindRequest(
     val lut: Boolean = false,
     /** Record the LUT into video files instead of only showing it. */
     val bakeLut: Boolean = false,
+    val enhance: Enhance = Enhance.AUTO,
+    /** A specific rear camera, or null for the default one. */
+    val auxCameraId: String? = null,
 )
 
 /** What the bound camera can actually do, read from the device. */
@@ -83,6 +96,9 @@ data class CameraCapabilities(
     val activeStabilization: StabilizationMode = StabilizationMode.OFF,
     val opticalStabilization: Boolean = false,
     val rawSupported: Boolean = false,
+    val enhancements: List<Enhance> = emptyList(),
+    val activeEnhance: Enhance = Enhance.OFF,
+    val auxLenses: List<AuxLens> = emptyList(),
     val lutShown: Boolean = false,
     val lutRecorded: Boolean = false,
     val evRange: IntRange = 0..0,

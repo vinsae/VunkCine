@@ -34,6 +34,8 @@ Build lokal (opsional): JDK 17+, Android SDK 37, Gradle 9.6 → `gradle testDebu
 | Resolusi, FPS, bitrate | Ada | Sesuai kemampuan kamera |
 | RAW (DNG) + JPEG | Ada | Hanya mode foto, kamera yang mendukung RAW |
 | Stabilisasi Hardware | Ada | EIS bawaan yang dibuka ke CameraX |
+| Zoom 1×/2×/5×, lensa ultrawide/tele | Ada | Di atas 1× adalah zoom digital kecuali HP membuka lensa lain ke aplikasi pihak ketiga |
+| Olahan foto Auto/HDR/Malam | Ada | CameraX Extensions, hanya jika vendor HP menyediakannya; mematikan kontrol manual |
 | Stabilisasi Gyro Assisted | Eksperimental | Kamera belakang + giroskop; ada crop; tidak menghapus motion blur |
 | Live Photo | Ada | Klip ±2,5 dtk **setelah** shutter (tanpa buffer sebelum shutter) |
 | Preset, `.cube`, slider warna | Ada | Monitoring atau direkam ke video; foto lewat editor galeri |
@@ -55,6 +57,8 @@ Batasan lain:
 - [ ] Ganti kamera dan mode berkali-kali; tekan Home saat merekam
 - [ ] ISO/shutter manual lalu kembali Auto; tiap resolusi dan FPS
 - [ ] **Gyro Assisted**: rekam sambil jalan, bandingkan dengan Mati. Cek gambar tidak terbalik, tidak "melawan arah", tidak ada tepi hitam
+- [ ] Zoom: tombol 1×/2×/5×, pinch, lensa lain jika muncul
+- [ ] Foto Olahan Mati vs Auto/HDR/Malam
 - [ ] **LUT**: warna preview benar; "Rekam LUT" ikut di file, "Monitoring" tidak
 - [ ] **Live Photo**: tersimpan, muncul satu item di galeri, klip bisa diputar
 - [ ] Galeri: hapus, bagikan, ekspor, editor warna
@@ -62,5 +66,6 @@ Batasan lain:
 
 ## Catatan
 
+- Stabilisasi "Auto" hanya memakai EIS bawaan; Gyro Assisted dipilih manual karena menambah crop.
 - Di listrik 50 Hz, shutter 1/50 atau 1/100 mengurangi flicker.
 - Orientasi aplikasi dikunci portrait; hasil foto/video mengikuti posisi HP.

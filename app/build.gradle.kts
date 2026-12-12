@@ -11,8 +11,8 @@ android {
         applicationId = "com.lumora.pro"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.9.0"
+        versionCode = 3
+        versionName = "0.9.1"
     }
 
     buildTypes {
@@ -53,6 +53,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-video:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
+    implementation("androidx.camera:camera-extensions:$cameraX")
 
     testImplementation("junit:junit:4.13.2")
 }

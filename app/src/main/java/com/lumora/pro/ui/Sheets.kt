@@ -26,6 +26,7 @@ import com.lumora.pro.BuildConfig
 import com.lumora.pro.camera.CameraUiState
 import com.lumora.pro.camera.CameraViewModel
 import com.lumora.pro.camera.CaptureMode
+import com.lumora.pro.camera.Enhance
 import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.formatShutter
 import com.lumora.pro.device.CompatibilityReport
@@ -81,6 +82,17 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
     val caps = state.capabilities
     val pro = state.pro
     val video = state.request.mode == CaptureMode.VIDEO
+
+    if (state.request.mode == CaptureMode.PHOTO) {
+        EnhanceOptions(state, viewModel)
+        if (caps.activeEnhance != Enhance.OFF) {
+            Text("Matikan olahan untuk memakai kontrol manual dan RAW.", color = Lumora.TextSecondary)
+            if (caps.rawSupported) {
+                SwitchRow("RAW (DNG) + JPEG", state.request.raw) { on -> viewModel.changeRequest { it.copy(raw = on) } }
+            }
+            return@Sheet
+        }
+    }
 
     Label("Exposure")
     val isoRange = caps.isoRange
@@ -168,6 +180,24 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
 }
 
 @Composable
+private fun EnhanceOptions(state: CameraUiState, viewModel: CameraViewModel) {
+    val caps = state.capabilities
+    Label("Olahan foto (bawaan HP)")
+    if (caps.enhancements.isEmpty()) {
+        Unavailable("HDR/Malam bawaan untuk aplikasi pihak ketiga")
+        return
+    }
+    Chips {
+        (listOf(Enhance.OFF) + caps.enhancements).forEach { option ->
+            Chip(option.label, caps.activeEnhance == option) {
+                viewModel.changeRequest { it.copy(enhance = option) }
+            }
+        }
+    }
+    if (state.request.lut) Text("Olahan mati selama LUT aktif.", color = Lumora.TextSecondary)
+}
+
+@Composable
 private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewModel) {
     val caps = state.capabilities
     Label("Stabilisasi: ${caps.activeStabilization.label}")
@@ -184,6 +214,14 @@ private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewMode
                     viewModel.changeRequest { it.copy(stabilization = mode) }
                 }
             }
+    }
+    if (caps.activeStabilization == StabilizationMode.OFF && caps.gyroStabilization &&
+        !caps.hardwareStabilization && state.request.stabilization == StabilizationMode.AUTO
+    ) {
+        Text(
+            "HP ini tidak punya EIS bawaan. Pilih Gyro Assisted (ada crop, gambar sedikit lebih lembut).",
+            color = Lumora.TextSecondary,
+        )
     }
     if (caps.activeStabilization == StabilizationMode.GYRO) {
         Chips {
@@ -226,7 +264,7 @@ private fun VideoOptions(state: CameraUiState, viewModel: CameraViewModel) {
     Label("Bitrate")
     Chips {
         BITRATES.forEach { rate ->
-            Chip(if (rate == 0) "Auto" else "$rate Mbps", state.request.bitrateMbps == rate) {
+            Chip(if (rate == 0) "Auto (tinggi)" else "$rate Mbps", state.request.bitrateMbps == rate) {
                 viewModel.changeRequest { it.copy(bitrateMbps = rate) }
             }
         }

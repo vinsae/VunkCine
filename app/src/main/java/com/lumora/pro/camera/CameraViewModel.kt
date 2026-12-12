@@ -82,7 +82,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val _level = MutableStateFlow<Float?>(null)
     val level = _level.asStateFlow()
 
-    private val session: CameraSession = CameraSession(application, { _exposure.value = it }, ::showMessage)
+    private val session: CameraSession =
+        CameraSession(application, { _exposure.value = it }, ::showMessage, ::onZoomRange)
+    private var pendingZoom: Float? = null
     private var bound: BoundCamera? = null
     private val bindMutex = Mutex()
     private var rotation = Surface.ROTATION_0
@@ -196,6 +198,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 settings.saveCamera(result.request)
                 session.processor.zoom = _state.value.zoom
                 applyControls()
+                pendingZoom?.let(::setZoom)
+                pendingZoom = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -231,7 +235,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val old = _state.value.request
         val new = transform(old)
         // Manual values from one lens are meaningless on another.
-        val pro = if (new.lens != old.lens) ProSettings() else _state.value.pro
+        val lensChanged = new.lens != old.lens || new.auxCameraId != old.auxCameraId
+        val pro = if (lensChanged) ProSettings() else _state.value.pro
         // Flash modes differ between photo (auto/on/off) and video (torch).
         val flash = if (new.mode != old.mode || new.lens != old.lens) FlashMode.OFF else _state.value.flash
         _state.update { it.copy(request = new, pro = pro, flash = flash) }
@@ -279,13 +284,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         applyControls()
     }
 
-    fun zoomBy(factor: Float) {
+    fun zoomBy(factor: Float) = setZoom(_state.value.zoom * factor)
+
+    fun selectZoom(choice: ZoomChoice) {
+        if (choice.cameraId == _state.value.request.auxCameraId) return setZoom(choice.zoom)
+        if (_state.value.isRecording) return showMessage("Ganti lensa tidak bisa saat merekam")
+        if (_state.value.capturing) return
+        pendingZoom = choice.zoom
+        changeRequest { it.copy(auxCameraId = choice.cameraId) }
+    }
+
+    private fun setZoom(ratio: Float) {
         val camera = bound?.camera ?: return
         val caps = _state.value.capabilities
-        val zoom = (_state.value.zoom * factor).coerceIn(caps.minZoom, caps.maxZoom)
+        val zoom = ratio.coerceIn(caps.minZoom, caps.maxZoom)
         camera.cameraControl.setZoomRatio(zoom)
         session.processor.zoom = zoom
         _state.update { it.copy(zoom = zoom) }
+    }
+
+    private fun onZoomRange(min: Float, max: Float) {
+        _state.update { it.copy(capabilities = it.capabilities.copy(minZoom = min, maxZoom = max)) }
     }
 
     fun focusAt(point: MeteringPoint) {
@@ -421,7 +440,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val current = _state.value
         try {
             val videoFps = current.request.fps.takeIf { current.request.mode == CaptureMode.VIDEO }
-            ManualControls.apply(camera.camera, current.pro, current.capabilities, videoFps)
+            // Vendor processing controls the sensor itself.
+            if (current.capabilities.activeEnhance == Enhance.OFF) {
+                ManualControls.apply(camera.camera, current.pro, current.capabilities, videoFps)
+            }
             camera.imageCapture?.flashMode = current.flash.imageCaptureMode
             if (current.capabilities.hasFlash) {
                 camera.camera.cameraControl.enableTorch(

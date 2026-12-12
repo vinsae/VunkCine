@@ -26,6 +26,8 @@ import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.video.FallbackStrategy
@@ -33,11 +35,14 @@ import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.lumora.pro.effects.CameraProcessor
 import com.lumora.pro.effects.GyroConfig
 import com.lumora.pro.stabilization.LensModel
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Result of binding the camera use cases. Live Photo mode sets both captures, the other modes one. */
 class BoundCamera(
@@ -54,6 +59,7 @@ class CameraSession(
     private val context: Context,
     private val onExposure: (LiveExposure) -> Unit,
     private val onError: (String) -> Unit,
+    private val onZoomRange: (min: Float, max: Float) -> Unit,
 ) {
     private var provider: ProcessCameraProvider? = null
     private var lastReportMs = 0L
@@ -64,6 +70,7 @@ class CameraSession(
         surfaceProvider: Preview.SurfaceProvider,
         requested: BindRequest,
         rotation: Int,
+        allowEnhance: Boolean = true,
     ): BoundCamera {
         val cameras = ProcessCameraProvider.awaitInstance(context)
         provider = cameras
@@ -77,10 +84,18 @@ class CameraSession(
             hasBack -> Lens.BACK
             else -> Lens.FRONT
         }
-        val selector =
+        val defaultSelector =
             if (lens == Lens.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        val auxLenses = if (lens == Lens.BACK) {
+            runCatching { LensFinder.find(cameras.availableCameraInfos, cameras.getCameraInfo(defaultSelector)) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val aux = auxLenses.firstOrNull { it.cameraId == requested.auxCameraId }
+        val baseSelector = aux?.let { LensFinder.selectorFor(it.cameraId) } ?: defaultSelector
 
-        val info = cameras.getCameraInfo(selector)
+        val info = cameras.getCameraInfo(baseSelector)
         val videoInfo = Recorder.getVideoCapabilities(info)
         val qualities = videoInfo.getSupportedQualities(DynamicRange.SDR)
         val resolutions = VideoResolution.entries.filter { it.quality in qualities }
@@ -89,14 +104,12 @@ class CameraSession(
 
         val request = requested.copy(
             lens = lens,
+            auxCameraId = aux?.cameraId,
             resolution = requested.resolution.takeIf { it in resolutions }
                 ?: resolutions.lastOrNull { it != VideoResolution.UHD }
                 ?: requested.resolution,
         )
         val isVideo = request.mode == CaptureMode.VIDEO
-
-        val preview = buildPreview(isVideo)
-        preview.setSurfaceProvider(surfaceProvider)
 
         // The saved preferences are kept even when this camera cannot honour them.
         val hardware = videoInfo.isStabilizationSupported
@@ -105,12 +118,38 @@ class CameraSession(
         val rawSupported = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in
             ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
 
+        // Vendor processing works on plain photos only: not with video, RAW or a LUT effect.
+        val vendor = if (request.mode == CaptureMode.PHOTO) extensions(cameras) else null
+        val enhancements = Enhance.entries.filter { option ->
+            option != Enhance.OFF && vendor != null &&
+                runCatching { vendor.isExtensionAvailable(baseSelector, option.extensionMode) }
+                    .getOrDefault(false)
+        }
+        val blocked = !allowEnhance || (request.raw && rawSupported) || request.lut
+        val enhance = request.enhance.takeIf { !blocked && it in enhancements } ?: Enhance.OFF
+        val enhanced = enhance != Enhance.OFF
+        val selector = if (enhanced) {
+            checkNotNull(vendor).getExtensionEnabledCameraSelector(baseSelector, enhance.extensionMode)
+        } else {
+            baseSelector
+        }
+
+        // Extension sessions do not report per-frame values.
+        val preview = buildPreview(isVideo, reportExposure = !enhanced)
+        preview.setSurfaceProvider(surfaceProvider)
+
         var imageCapture: ImageCapture? = null
         var videoCapture: VideoCapture<Recorder>? = null
         if (!isVideo) {
             val builder = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setResolutionSelector(aspect(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY))
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                        .build(),
+                )
+            if (!enhanced) PhotoTuning.apply(builder, info)
             if (request.mode == CaptureMode.PHOTO && request.raw && rawSupported) {
                 builder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
             }
@@ -136,13 +175,24 @@ class CameraSession(
                 group.addEffect(processor.createEffect(CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE))
             showLut -> group.addEffect(processor.createEffect(CameraEffect.PREVIEW))
         }
-        val camera = cameras.bindToLifecycle(owner, selector, group.build())
+        val camera = try {
+            cameras.bindToLifecycle(owner, selector, group.build())
+        } catch (e: IllegalArgumentException) {
+            // Some phones advertise an extension that then fails to open.
+            if (!enhanced) throw e
+            onError("Olahan ${enhance.label} gagal di HP ini, dimatikan")
+            return bind(owner, surfaceProvider, requested, rotation, allowEnhance = false)
+        }
         observeErrors(owner, camera)
+        observeZoom(owner, camera)
         val capabilities = readCapabilities(camera, resolutions, frameRates).copy(
             hardwareStabilization = hardware,
             gyroStabilization = gyro,
             activeStabilization = active,
             rawSupported = rawSupported,
+            enhancements = enhancements,
+            activeEnhance = enhance,
+            auxLenses = auxLenses,
             lutShown = showLut,
             lutRecorded = recordLut,
         )
@@ -177,6 +227,26 @@ class CameraSession(
         }
     }
 
+    private var extensionsManager: ExtensionsManager? = null
+
+    private suspend fun extensions(cameras: ProcessCameraProvider): ExtensionsManager? {
+        extensionsManager?.let { return it }
+        val future = ExtensionsManager.getInstanceAsync(context, cameras)
+        return suspendCancellableCoroutine { continuation ->
+            future.addListener(
+                { continuation.resume(runCatching { future.get() }.getOrNull()) },
+                ContextCompat.getMainExecutor(context),
+            )
+        }.also { extensionsManager = it }
+    }
+
+    /** The zoom range can arrive or change after binding. */
+    private fun observeZoom(owner: LifecycleOwner, camera: Camera) {
+        val zoomState = camera.cameraInfo.zoomState
+        zoomState.removeObservers(owner)
+        zoomState.observe(owner) { onZoomRange(it.minZoomRatio, it.maxZoomRatio) }
+    }
+
     fun unbind() {
         provider?.unbindAll()
         processor.setGyro(null)
@@ -193,7 +263,6 @@ class CameraSession(
         wanted == StabilizationMode.HARDWARE && hardware -> StabilizationMode.HARDWARE
         wanted == StabilizationMode.GYRO && gyro -> StabilizationMode.GYRO
         wanted == StabilizationMode.AUTO && hardware -> StabilizationMode.HARDWARE
-        wanted == StabilizationMode.AUTO && gyro -> StabilizationMode.GYRO
         else -> StabilizationMode.OFF
     }
 
@@ -219,14 +288,18 @@ class CameraSession(
         camera.cameraControl.startFocusAndMetering(action)
     }
 
-    private fun buildPreview(isVideo: Boolean): Preview {
+    private fun buildPreview(isVideo: Boolean, reportExposure: Boolean): Preview {
         val builder = Preview.Builder().setResolutionSelector(
             aspect(
                 if (isVideo) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
                 else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY,
             ),
         )
-        Camera2Interop.Extender(builder).setSessionCaptureCallback(exposureCallback)
+        if (reportExposure) {
+            Camera2Interop.Extender(builder).setSessionCaptureCallback(exposureCallback)
+        } else {
+            onExposure(LiveExposure())
+        }
         return builder.build()
     }
 
@@ -255,12 +328,22 @@ class CameraSession(
                     FallbackStrategy.lowerQualityOrHigherThan(request.resolution.quality),
                 ),
             )
-        if (request.bitrateMbps > 0) recorder.setTargetVideoEncodingBitRate(request.bitrateMbps * 1_000_000)
+        val bitrate = request.bitrateMbps.takeIf { it > 0 } ?: defaultBitrateMbps(request)
+        recorder.setTargetVideoEncodingBitRate(bitrate * 1_000_000)
 
         val video = VideoCapture.Builder(recorder.build())
             .setVideoStabilizationEnabled(stabilize)
         if (request.fps in frameRates) video.setTargetFrameRate(Range(request.fps, request.fps))
         return video.build()
+    }
+
+    private fun defaultBitrateMbps(request: BindRequest): Int {
+        val base = when (request.resolution) {
+            VideoResolution.HD -> 12
+            VideoResolution.FHD -> 24
+            VideoResolution.UHD -> 60
+        }
+        return if (request.fps > 30) base * 3 / 2 else base
     }
 
     private fun readCapabilities(

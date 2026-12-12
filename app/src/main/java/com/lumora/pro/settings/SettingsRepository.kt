@@ -3,6 +3,7 @@ package com.lumora.pro.settings
 import android.content.Context
 import com.lumora.pro.camera.BindRequest
 import com.lumora.pro.camera.CaptureMode
+import com.lumora.pro.camera.Enhance
 import com.lumora.pro.camera.Lens
 import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.VideoResolution
@@ -50,6 +51,7 @@ class SettingsRepository(context: Context) {
         bitrateMbps = store.getInt("bitrate", 0),
         stabilization = enumOr("stabMode", StabilizationMode.AUTO),
         raw = store.getBoolean("raw", false),
+        enhance = enumOr("enhance", Enhance.AUTO),
     )
 
     fun loadStrength() = enumOr("strength", StabilizerStrength.MEDIUM)
@@ -67,6 +69,7 @@ class SettingsRepository(context: Context) {
             .putInt("bitrate", value.bitrateMbps)
             .putString("stabMode", value.stabilization.name)
             .putBoolean("raw", value.raw)
+            .putString("enhance", value.enhance.name)
             .apply()
     }
 

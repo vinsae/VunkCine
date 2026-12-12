@@ -64,6 +64,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumora.pro.camera.CameraUiState
 import com.lumora.pro.camera.CameraViewModel
 import com.lumora.pro.camera.CaptureMode
+import com.lumora.pro.camera.Enhance
+import com.lumora.pro.camera.ZoomChoice
+import com.lumora.pro.camera.zoomChoices
 import com.lumora.pro.camera.FlashMode
 import com.lumora.pro.camera.Lens
 import com.lumora.pro.camera.LiveExposure
@@ -153,11 +156,7 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
                 Pill("● LIVE", Lumora.TextPrimary, Modifier.align(Alignment.TopCenter))
             }
             state.message?.let { Pill(it, Lumora.TextPrimary, Modifier.align(Alignment.Center)) }
-            Pill(
-                String.format(Locale.US, "%.1f×", state.zoom),
-                Lumora.TextPrimary,
-                Modifier.align(Alignment.BottomCenter),
-            )
+            ZoomBar(state, viewModel::selectZoom, Modifier.align(Alignment.BottomCenter))
         }
 
         QuickSettings(state, exposure, onClick = { sheet = OpenSheet.PRO })
@@ -251,6 +250,9 @@ private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick:
         } else if (state.request.mode == CaptureMode.PHOTO && state.request.raw && state.capabilities.rawSupported) {
             add("FORMAT" to "RAW+JPG")
         }
+        if (state.capabilities.activeEnhance != Enhance.OFF) {
+            add("OLAHAN" to state.capabilities.activeEnhance.label)
+        }
         if (state.capabilities.lutRecorded) add("LUT" to "REKAM")
         else if (state.capabilities.lutShown) add("LUT" to "MONITOR")
     }
@@ -327,6 +329,39 @@ private fun GalleryButton(item: MediaItem?, onOpen: () -> Unit) {
             )
         } else {
             Icon(Icons.Rounded.PhotoLibrary, "Galeri", tint = Lumora.TextSecondary)
+        }
+    }
+}
+
+/** Zoom steps and extra lenses. The active button shows the live value. */
+@Composable
+private fun ZoomBar(state: CameraUiState, onSelect: (ZoomChoice) -> Unit, modifier: Modifier = Modifier) {
+    val caps = state.capabilities
+    val activeAux = state.request.auxCameraId
+    val choices = zoomChoices(caps.minZoom, caps.maxZoom, caps.auxLenses, activeAux)
+    val active = choices.lastOrNull { it.cameraId == activeAux && it.zoom <= state.zoom + 0.01f }
+        ?: choices.firstOrNull { it.cameraId == activeAux }
+    val lensFactor = caps.auxLenses.firstOrNull { it.cameraId == activeAux }?.factor ?: 1f
+
+    Row(
+        modifier.padding(8.dp).background(Lumora.Background.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        choices.forEach { choice ->
+            val selected = choice == active
+            val value = if (selected) lensFactor * state.zoom else choice.factor
+            val label = String.format(Locale.US, "%.1f", value).removeSuffix(".0") + "×"
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Lumora.Surface else Color.Transparent)
+                    .clickable(onClickLabel = "Zoom $label") { onSelect(choice) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, color = if (selected) Lumora.TextPrimary else Lumora.TextSecondary, fontSize = 12.sp)
+            }
         }
     }
 }
