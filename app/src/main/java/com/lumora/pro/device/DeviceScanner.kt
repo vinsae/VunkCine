@@ -67,7 +67,7 @@ class DeviceScanner(private val context: Context) {
                 when {
                     ois || eis -> "Nyalakan stabilisasi video. Mulai dari 1080p 30 fps."
                     gyro -> "Tidak ada stabilisasi bawaan. Mode video memakai Gyro Assisted otomatis (eksperimental)."
-                    else -> "Tanpa stabilisasi dan giroskop: pakai tripod atau shutter cepat."
+                    else -> "Tanpa EIS bawaan dan giroskop. Mode video memakai stabilisasi dari gambar (eksperimental)."
                 },
             )
             if (!manual) add("ISO, shutter, dan fokus manual tidak didukung; gunakan kompensasi exposure.")

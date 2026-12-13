@@ -69,7 +69,7 @@ fun ColorSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -
         !state.ready -> "Menyiapkan…"
         state.capabilities.lutRecorded -> "LUT ikut terekam di file video."
         state.capabilities.lutShown -> "Hanya monitoring: file tetap warna asli."
-        else -> "Monitoring LUT tidak bisa bersamaan dengan Gyro Assisted. Ganti stabilisasi atau rekam ke file."
+        else -> "Monitoring LUT tidak bisa bersamaan dengan stabilisasi software. Matikan stabilisasi atau rekam ke file."
     }
     Text(status, color = Lumora.TextSecondary)
     if (state.request.mode != CaptureMode.VIDEO) {
@@ -211,10 +211,6 @@ private fun EnhanceOptions(state: CameraUiState, viewModel: CameraViewModel) {
 private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewModel) {
     val caps = state.capabilities
     Label("Stabilisasi: ${caps.activeStabilization.label}")
-    if (!caps.hardwareStabilization && !caps.gyroStabilization) {
-        Unavailable("Stabilisasi (tanpa EIS bawaan dan giroskop)")
-        return
-    }
     Chips {
         StabilizationMode.entries
             .filter { it != StabilizationMode.HARDWARE || caps.hardwareStabilization }
@@ -225,7 +221,9 @@ private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewMode
                 }
             }
     }
-    if (caps.activeStabilization == StabilizationMode.GYRO) {
+    val software = caps.activeStabilization == StabilizationMode.GYRO ||
+        caps.activeStabilization == StabilizationMode.IMAGE
+    if (software) {
         Chips {
             StabilizerStrength.entries.forEach { strength ->
                 val crop = ((strength.crop - 1) * 100).roundToInt()
@@ -234,7 +232,7 @@ private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewMode
                 }
             }
         }
-        Text("Gyro Assisted masih eksperimental dan tidak menghilangkan motion blur.", color = Lumora.TextSecondary)
+        Text("Eksperimental. Mengurangi goyang, tidak menghilangkan motion blur.", color = Lumora.TextSecondary)
     }
     Text(
         if (caps.opticalStabilization) "OIS: ada di kamera ini" else "OIS: tidak ada",

@@ -36,6 +36,7 @@ Build lokal (opsional): JDK 17+, Android SDK 37, Gradle 9.6 → `gradle testDebu
 | Stabilisasi Hardware | Ada | EIS bawaan yang dibuka ke CameraX |
 | Zoom 1×/2×/5×, lensa ultrawide/tele | Ada | Di atas 1× adalah zoom digital kecuali HP membuka lensa lain ke aplikasi pihak ketiga |
 | Olahan foto Auto/HDR/Malam | Ada | CameraX Extensions, hanya jika vendor HP menyediakannya; mematikan kontrol manual |
+| Stabilisasi dari gambar | Eksperimental | Tanpa sensor; hanya geser (bukan rotasi/rolling shutter); crop 6-18% |
 | Stabilisasi Gyro Assisted | Eksperimental | Kamera belakang + giroskop; ada crop; tidak menghapus motion blur |
 | Live Photo | Ada | Klip ±2,5 dtk **setelah** shutter (tanpa buffer sebelum shutter) |
 | Preset, `.cube`, slider warna | Ada | Monitoring atau direkam ke video; foto lewat editor galeri |
@@ -66,7 +67,7 @@ Batasan lain:
 
 ## Catatan
 
-- Stabilisasi "Auto" memakai EIS bawaan, atau Gyro Assisted (crop 6%) jika HP tidak punya EIS. Butuh giroskop.
+- Stabilisasi "Auto": EIS bawaan, lalu giroskop, lalu analisis gambar (crop 6%).
 - Zoom video dibatasi 3× agar gambar tidak pecah.
 - Kunci ISO: ketuk nilai ISO. Kamera tanpa kontrol manual memakai AE lock.
 - Lensa fixed focus tidak bisa auto fokus. Lensa tanpa AF terus-menerus difokuskan ulang tiap 3 detik.

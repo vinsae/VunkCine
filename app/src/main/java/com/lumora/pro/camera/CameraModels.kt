@@ -56,6 +56,7 @@ enum class StabilizationMode(val label: String) {
     AUTO("Auto"),
     HARDWARE("Hardware"),
     GYRO("Gyro Assisted"),
+    IMAGE("Dari gambar"),
     OFF("Mati"),
 }
 
@@ -109,7 +110,7 @@ data class CameraCapabilities(
     val frameRates: List<Int> = emptyList(),
     val hardwareStabilization: Boolean = false,
     val gyroStabilization: Boolean = false,
-    /** What is really running for the current binding: HARDWARE, GYRO or OFF. */
+    /** What is really running for the current binding: HARDWARE, GYRO, IMAGE or OFF. */
     val activeStabilization: StabilizationMode = StabilizationMode.OFF,
     val opticalStabilization: Boolean = false,
     val rawSupported: Boolean = false,

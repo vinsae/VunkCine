@@ -51,6 +51,9 @@ class EglCore {
 
     fun makeCurrent(surface: EGLSurface): Boolean = EGL14.eglMakeCurrent(display, surface, surface, context)
 
+    /** Keeps the context usable when no window surface should be touched. */
+    fun makeOffscreenCurrent() = makeCurrent(offscreen)
+
     fun swap(surface: EGLSurface) = EGL14.eglSwapBuffers(display, surface)
 
     fun setPresentationTime(surface: EGLSurface, timestampNs: Long) {

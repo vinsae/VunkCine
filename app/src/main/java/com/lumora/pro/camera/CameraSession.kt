@@ -74,6 +74,7 @@ class CameraSession(
         requested: BindRequest,
         rotation: Int,
         allowEnhance: Boolean = true,
+        allowStabilizer: Boolean = true,
     ): BoundCamera {
         val cameras = ProcessCameraProvider.awaitInstance(context)
         provider = cameras
@@ -117,7 +118,10 @@ class CameraSession(
         // The saved preferences are kept even when this camera cannot honour them.
         val hardware = videoInfo.isStabilizationSupported
         val gyro = processor.hasGyroscope && lens == Lens.BACK
-        val active = if (isVideo) resolveStabilization(request.stabilization, hardware, gyro) else StabilizationMode.OFF
+        val resolved = if (isVideo) resolveStabilization(request.stabilization, hardware, gyro) else StabilizationMode.OFF
+        val software = resolved == StabilizationMode.GYRO || resolved == StabilizationMode.IMAGE
+        val active = if (software && !allowStabilizer) StabilizationMode.OFF else resolved
+        val stabilizing = software && allowStabilizer
         val rawSupported = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in
             ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
 
@@ -139,7 +143,7 @@ class CameraSession(
 
         // Extension sessions do not report per-frame values.
         // When the effect also feeds the recorder, the shared stream must be as large as the video.
-        val recordsThroughEffect = isVideo && (active == StabilizationMode.GYRO || (request.lut && request.bakeLut))
+        val recordsThroughEffect = isVideo && (stabilizing || (request.lut && request.bakeLut))
         val preview = buildPreview(
             isVideo,
             reportExposure = !enhanced,
@@ -175,22 +179,29 @@ class CameraSession(
         imageCapture?.let { group.addUseCase(it) }
         videoCapture?.let { group.addUseCase(it) }
         // One effect only: covering the video stream means the LUT lands in the file too.
-        val gyroActive = active == StabilizationMode.GYRO
         val recordLut = isVideo && request.lut && request.bakeLut
-        val showLut = request.lut && (recordLut || !gyroActive)
+        val showLut = request.lut && (recordLut || !stabilizing)
         processor.lutAllowed = showLut
         when {
-            gyroActive || recordLut ->
+            stabilizing || recordLut ->
                 group.addEffect(processor.createEffect(CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE))
             showLut -> group.addEffect(processor.createEffect(CameraEffect.PREVIEW))
         }
         val camera = try {
             cameras.bindToLifecycle(owner, selector, group.build())
         } catch (e: IllegalArgumentException) {
-            // Some phones advertise an extension that then fails to open.
-            if (!enhanced) throw e
-            onError("Olahan ${enhance.label} gagal di HP ini, dimatikan")
-            return bind(owner, surfaceProvider, requested, rotation, allowEnhance = false)
+            // Some phones advertise an extension, or accept a stream layout, that then fails.
+            return when {
+                enhanced -> {
+                    onError("Olahan ${enhance.label} gagal di HP ini, dimatikan")
+                    bind(owner, surfaceProvider, requested, rotation, allowEnhance = false)
+                }
+                stabilizing -> {
+                    onError("Stabilisasi software tidak didukung kombinasi kamera ini")
+                    bind(owner, surfaceProvider, requested, rotation, allowStabilizer = false)
+                }
+                else -> throw e
+            }
         }
         observeErrors(owner, camera)
         observeZoom(owner, camera)
@@ -206,6 +217,7 @@ class CameraSession(
             lutRecorded = recordLut,
         )
         processor.setGyro(if (active == StabilizationMode.GYRO) readGyroConfig(camera) else null)
+        processor.imageStabilization = active == StabilizationMode.IMAGE
         return BoundCamera(
             camera = camera,
             capabilities = capabilities,
@@ -259,6 +271,7 @@ class CameraSession(
     fun unbind() {
         provider?.unbindAll()
         processor.setGyro(null)
+        processor.imageStabilization = false
     }
 
     fun release() = processor.release()
@@ -267,13 +280,17 @@ class CameraSession(
         wanted: StabilizationMode,
         hardware: Boolean,
         gyro: Boolean,
-    ): StabilizationMode = when {
-        wanted == StabilizationMode.OFF -> StabilizationMode.OFF
-        wanted == StabilizationMode.HARDWARE && hardware -> StabilizationMode.HARDWARE
-        wanted == StabilizationMode.GYRO && gyro -> StabilizationMode.GYRO
-        wanted == StabilizationMode.AUTO && hardware -> StabilizationMode.HARDWARE
-        wanted == StabilizationMode.AUTO && gyro -> StabilizationMode.GYRO
-        else -> StabilizationMode.OFF
+    ): StabilizationMode = when (wanted) {
+        StabilizationMode.OFF -> StabilizationMode.OFF
+        StabilizationMode.HARDWARE -> if (hardware) StabilizationMode.HARDWARE else StabilizationMode.OFF
+        StabilizationMode.GYRO -> if (gyro) StabilizationMode.GYRO else StabilizationMode.IMAGE
+        StabilizationMode.IMAGE -> StabilizationMode.IMAGE
+        // Best first: the phone's own, then the gyroscope, then picture analysis.
+        StabilizationMode.AUTO -> when {
+            hardware -> StabilizationMode.HARDWARE
+            gyro -> StabilizationMode.GYRO
+            else -> StabilizationMode.IMAGE
+        }
     }
 
     private fun readGyroConfig(camera: Camera): GyroConfig {
