@@ -66,6 +66,9 @@ Batasan lain:
 
 ## Catatan
 
-- Stabilisasi "Auto" hanya memakai EIS bawaan; Gyro Assisted dipilih manual karena menambah crop.
+- Stabilisasi "Auto" memakai EIS bawaan, atau Gyro Assisted (crop 6%) jika HP tidak punya EIS. Butuh giroskop.
+- Zoom video dibatasi 3× agar gambar tidak pecah.
+- Kunci ISO: ketuk nilai ISO. Kamera tanpa kontrol manual memakai AE lock.
+- Lensa fixed focus tidak bisa auto fokus. Lensa tanpa AF terus-menerus difokuskan ulang tiap 3 detik.
 - Di listrik 50 Hz, shutter 1/50 atau 1/100 mengurangi flicker.
 - Orientasi aplikasi dikunci portrait; hasil foto/video mengikuti posisi HP.

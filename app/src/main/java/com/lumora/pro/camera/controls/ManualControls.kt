@@ -37,6 +37,10 @@ object ManualControls {
             options.setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(time, frameNs ?: time))
         }
 
+        if (settings.aeLock && !settings.manualExposure && caps.aeLockSupported) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
+        }
+
         settings.focusDistance?.takeIf { caps.minFocusDistance > 0f }?.let {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
             options.setCaptureRequestOption(

@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
@@ -68,6 +70,7 @@ import com.lumora.pro.camera.Enhance
 import com.lumora.pro.camera.ZoomChoice
 import com.lumora.pro.camera.zoomChoices
 import com.lumora.pro.camera.FlashMode
+import com.lumora.pro.camera.FocusKind
 import com.lumora.pro.camera.Lens
 import com.lumora.pro.camera.LiveExposure
 import com.lumora.pro.camera.formatShutter
@@ -95,8 +98,11 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
             scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
+    val transition = rememberPreviewTransition()
     LaunchedEffect(state.request, owner) {
+        transition.cover(previewView)
         viewModel.bind(owner, previewView.surfaceProvider, state.request)
+        transition.reveal(previewView)
     }
     DisposableEffect(owner) { onDispose { viewModel.unbind() } }
     LaunchedEffect(Unit) {
@@ -145,6 +151,7 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
                 onFocus = viewModel::focusAt,
                 modifier = Modifier.aspectRatio(ratio),
             )
+            TransitionCover(transition, Modifier.aspectRatio(ratio))
             state.recordingSeconds?.let {
                 Pill(
                     String.format(Locale.US, "● %02d:%02d", it / 60, it % 60),
@@ -159,7 +166,12 @@ fun CameraScreen(viewModel: CameraViewModel, onOpenGallery: () -> Unit) {
             ZoomBar(state, viewModel::selectZoom, Modifier.align(Alignment.BottomCenter))
         }
 
-        QuickSettings(state, exposure, onClick = { sheet = OpenSheet.PRO })
+        QuickSettings(
+            state,
+            exposure,
+            onIsoLock = viewModel::toggleIsoLock,
+            onClick = { sheet = OpenSheet.PRO },
+        )
         ModeSelector(state.request.mode) { mode -> viewModel.changeRequest { it.copy(mode = mode) } }
 
         Row(
@@ -237,12 +249,21 @@ private fun TopBar(
 
 /** Compact readout of the real camera values. Tapping opens the pro controls. */
 @Composable
-private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick: () -> Unit) {
+private fun QuickSettings(
+    state: CameraUiState,
+    exposure: LiveExposure,
+    onIsoLock: () -> Unit,
+    onClick: () -> Unit,
+) {
     val values = buildList {
-        add("ISO" to ((state.pro.iso ?: exposure.iso)?.toString() ?: "—"))
         add("SHUTTER" to ((state.pro.exposureNs ?: exposure.exposureNs)?.let(::formatShutter) ?: "—"))
         add("WB" to state.pro.whiteBalance.label)
-        add("FOKUS" to if (state.pro.focusDistance == null) "AF" else "MF")
+        val focus = when {
+            state.capabilities.focusKind == FocusKind.FIXED -> "Tetap"
+            state.pro.focusDistance == null -> "AF"
+            else -> "MF"
+        }
+        add("FOKUS" to focus)
         if (state.request.mode == CaptureMode.VIDEO) {
             add("RES" to state.request.resolution.label)
             add("FPS" to state.request.fps.toString())
@@ -261,11 +282,33 @@ private fun QuickSettings(state: CameraUiState, exposure: LiveExposure, onClick:
             .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        IsoLock(state.pro.isoLocked, (state.pro.iso ?: exposure.iso)?.toString() ?: "—", onIsoLock)
         values.forEach { (label, value) ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(label, color = Lumora.TextSecondary, fontSize = 10.sp)
                 Text(value, color = Lumora.TextPrimary, fontSize = 13.sp)
             }
+        }
+    }
+}
+
+/** Tap to lock ISO where it is; tap again for automatic. */
+@Composable
+private fun IsoLock(locked: Boolean, value: String, onToggle: () -> Unit) {
+    val color = if (locked) Lumora.TextPrimary else Lumora.TextSecondary
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (locked) Lumora.Surface else Color.Transparent)
+            .clickable(onClickLabel = if (locked) "Buka kunci ISO" else "Kunci ISO", onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(14.dp), color)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("ISO", color = Lumora.TextSecondary, fontSize = 10.sp)
+            Text(value, color = Lumora.TextPrimary, fontSize = 13.sp)
         }
     }
 }
@@ -338,7 +381,7 @@ private fun GalleryButton(item: MediaItem?, onOpen: () -> Unit) {
 private fun ZoomBar(state: CameraUiState, onSelect: (ZoomChoice) -> Unit, modifier: Modifier = Modifier) {
     val caps = state.capabilities
     val activeAux = state.request.auxCameraId
-    val choices = zoomChoices(caps.minZoom, caps.maxZoom, caps.auxLenses, activeAux)
+    val choices = zoomChoices(caps.minZoom, state.maxUsableZoom, caps.auxLenses, activeAux)
     val active = choices.lastOrNull { it.cameraId == activeAux && it.zoom <= state.zoom + 0.01f }
         ?: choices.firstOrNull { it.cameraId == activeAux }
     val lensFactor = caps.auxLenses.firstOrNull { it.cameraId == activeAux }?.factor ?: 1f

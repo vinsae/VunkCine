@@ -66,7 +66,7 @@ class DeviceScanner(private val context: Context) {
             add(
                 when {
                     ois || eis -> "Nyalakan stabilisasi video. Mulai dari 1080p 30 fps."
-                    gyro -> "Tidak ada stabilisasi bawaan. Pilih Gyro Assisted di mode video (eksperimental)."
+                    gyro -> "Tidak ada stabilisasi bawaan. Mode video memakai Gyro Assisted otomatis (eksperimental)."
                     else -> "Tanpa stabilisasi dan giroskop: pakai tripod atau shutter cepat."
                 },
             )

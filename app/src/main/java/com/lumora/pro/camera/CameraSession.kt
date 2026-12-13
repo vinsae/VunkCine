@@ -11,10 +11,12 @@ import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.os.SystemClock
 import android.util.Range
+import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -23,6 +25,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.MeteringPoint
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -135,7 +138,13 @@ class CameraSession(
         }
 
         // Extension sessions do not report per-frame values.
-        val preview = buildPreview(isVideo, reportExposure = !enhanced)
+        // When the effect also feeds the recorder, the shared stream must be as large as the video.
+        val recordsThroughEffect = isVideo && (active == StabilizationMode.GYRO || (request.lut && request.bakeLut))
+        val preview = buildPreview(
+            isVideo,
+            reportExposure = !enhanced,
+            size = request.resolution.size.takeIf { recordsThroughEffect },
+        )
         preview.setSurfaceProvider(surfaceProvider)
 
         var imageCapture: ImageCapture? = null
@@ -263,6 +272,7 @@ class CameraSession(
         wanted == StabilizationMode.HARDWARE && hardware -> StabilizationMode.HARDWARE
         wanted == StabilizationMode.GYRO && gyro -> StabilizationMode.GYRO
         wanted == StabilizationMode.AUTO && hardware -> StabilizationMode.HARDWARE
+        wanted == StabilizationMode.AUTO && gyro -> StabilizationMode.GYRO
         else -> StabilizationMode.OFF
     }
 
@@ -288,13 +298,17 @@ class CameraSession(
         camera.cameraControl.startFocusAndMetering(action)
     }
 
-    private fun buildPreview(isVideo: Boolean, reportExposure: Boolean): Preview {
-        val builder = Preview.Builder().setResolutionSelector(
-            aspect(
-                if (isVideo) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-                else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY,
-            ),
+    private fun buildPreview(isVideo: Boolean, reportExposure: Boolean, size: Size?): Preview {
+        val selector = ResolutionSelector.Builder().setAspectRatioStrategy(
+            if (isVideo) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY,
         )
+        if (size != null) {
+            selector.setResolutionStrategy(
+                ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+            )
+        }
+        val builder = Preview.Builder().setResolutionSelector(selector.build())
         if (reportExposure) {
             Camera2Interop.Extender(builder).setSessionCaptureCallback(exposureCallback)
         } else {
@@ -373,6 +387,8 @@ class CameraSession(
             whiteBalances = WhiteBalance.entries.filter { it.awbMode in awb },
             resolutions = resolutions,
             frameRates = frameRates,
+            focusKind = focusKind(read(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()),
+            aeLockSupported = info.cameraInfoSupportsAeLock(),
             opticalStabilization = read(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
                 ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
             evRange = if (exposureState.isExposureCompensationSupported) {
@@ -382,6 +398,24 @@ class CameraSession(
             },
             evStep = exposureState.exposureCompensationStep.toFloat(),
         )
+    }
+
+    private fun focusKind(modes: IntArray) = when {
+        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes ||
+            CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in modes -> FocusKind.CONTINUOUS
+        CameraMetadata.CONTROL_AF_MODE_AUTO in modes || CameraMetadata.CONTROL_AF_MODE_MACRO in modes ->
+            FocusKind.SINGLE
+        else -> FocusKind.FIXED
+    }
+
+    private fun CameraInfo.cameraInfoSupportsAeLock() = Camera2CameraInfo.from(this)
+        .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
+
+    /** Focuses the centre and stays there until asked again. For lenses without continuous AF. */
+    fun refocusCentre(camera: Camera) {
+        val centre = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
+        val action = FocusMeteringAction.Builder(centre, FocusMeteringAction.FLAG_AF).disableAutoCancel().build()
+        camera.cameraControl.startFocusAndMetering(action)
     }
 
     private val exposureCallback = object : CameraCaptureSession.CaptureCallback() {

@@ -27,6 +27,7 @@ import com.lumora.pro.camera.CameraUiState
 import com.lumora.pro.camera.CameraViewModel
 import com.lumora.pro.camera.CaptureMode
 import com.lumora.pro.camera.Enhance
+import com.lumora.pro.camera.FocusKind
 import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.formatShutter
 import com.lumora.pro.device.CompatibilityReport
@@ -99,10 +100,13 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
     val exposureRange = caps.exposureRangeNs
     if (isoRange == null || exposureRange == null) {
         Unavailable("ISO dan shutter manual")
+        if (caps.aeLockSupported) {
+            SwitchRow("Kunci ISO/exposure", pro.aeLock) { viewModel.toggleIsoLock() }
+        }
     } else {
         Chips {
             Chip("Auto", !pro.manualExposure) { if (pro.manualExposure) viewModel.toggleManualExposure() }
-            Chip("Manual", pro.manualExposure) { if (!pro.manualExposure) viewModel.toggleManualExposure() }
+            Chip("Kunci / Manual", pro.manualExposure) { if (!pro.manualExposure) viewModel.toggleManualExposure() }
         }
         val iso = pro.iso
         if (iso != null) {
@@ -149,7 +153,13 @@ fun ProSheet(state: CameraUiState, viewModel: CameraViewModel, onDismiss: () -> 
         }
     }
 
-    Label("Fokus")
+    Label(
+        when (caps.focusKind) {
+            FocusKind.CONTINUOUS -> "Fokus: auto terus-menerus"
+            FocusKind.SINGLE -> "Fokus: auto berkala (tiap 3 detik)"
+            FocusKind.FIXED -> "Fokus: lensa tetap, tidak bisa auto fokus"
+        },
+    )
     if (caps.minFocusDistance <= 0f) {
         Unavailable("Fokus manual")
     } else {
@@ -214,14 +224,6 @@ private fun StabilizationOptions(state: CameraUiState, viewModel: CameraViewMode
                     viewModel.changeRequest { it.copy(stabilization = mode) }
                 }
             }
-    }
-    if (caps.activeStabilization == StabilizationMode.OFF && caps.gyroStabilization &&
-        !caps.hardwareStabilization && state.request.stabilization == StabilizationMode.AUTO
-    ) {
-        Text(
-            "HP ini tidak punya EIS bawaan. Pilih Gyro Assisted (ada crop, gambar sedikit lebih lembut).",
-            color = Lumora.TextSecondary,
-        )
     }
     if (caps.activeStabilization == StabilizationMode.GYRO) {
         Chips {

@@ -1,6 +1,7 @@
 package com.lumora.pro.camera
 
 import android.hardware.camera2.CameraMetadata
+import android.util.Size
 import androidx.camera.core.ImageCapture
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.video.Quality
@@ -13,10 +14,13 @@ enum class CaptureMode(val label: String) {
 
 enum class Lens { BACK, FRONT }
 
-enum class VideoResolution(val label: String, val quality: Quality) {
-    HD("720p", Quality.HD),
-    FHD("1080p", Quality.FHD),
-    UHD("4K", Quality.UHD),
+enum class VideoResolution(val label: String, val quality: Quality, val width: Int, val height: Int) {
+    HD("720p", Quality.HD, 1280, 720),
+    FHD("1080p", Quality.FHD, 1920, 1080),
+    UHD("4K", Quality.UHD, 3840, 2160),
+    ;
+
+    val size: Size get() = Size(width, height)
 }
 
 enum class FlashMode(val imageCaptureMode: Int) {
@@ -40,7 +44,11 @@ data class ProSettings(
     /** Diopters: 0 is infinity. */
     val focusDistance: Float? = null,
     val whiteBalance: WhiteBalance = WhiteBalance.AUTO,
+    /** Exposure lock for cameras without manual ISO. */
+    val aeLock: Boolean = false,
 ) {
+    val isoLocked: Boolean get() = manualExposure || aeLock
+
     val manualExposure: Boolean get() = iso != null && exposureNs != null
 }
 
@@ -49,6 +57,15 @@ enum class StabilizationMode(val label: String) {
     HARDWARE("Hardware"),
     GYRO("Gyro Assisted"),
     OFF("Mati"),
+}
+
+/** What the lens can do by itself. */
+enum class FocusKind {
+    CONTINUOUS,
+    /** Can focus when asked, but does not keep focusing: the app has to ask repeatedly. */
+    SINGLE,
+    /** The lens cannot move. */
+    FIXED,
 }
 
 /** Multi-frame processing provided by the phone maker, for still photos. */
@@ -74,7 +91,7 @@ data class BindRequest(
     val lut: Boolean = false,
     /** Record the LUT into video files instead of only showing it. */
     val bakeLut: Boolean = false,
-    val enhance: Enhance = Enhance.AUTO,
+    val enhance: Enhance = Enhance.OFF,
     /** A specific rear camera, or null for the default one. */
     val auxCameraId: String? = null,
 )
@@ -100,6 +117,8 @@ data class CameraCapabilities(
     val activeEnhance: Enhance = Enhance.OFF,
     val auxLenses: List<AuxLens> = emptyList(),
     val lutShown: Boolean = false,
+    val focusKind: FocusKind = FocusKind.CONTINUOUS,
+    val aeLockSupported: Boolean = false,
     val lutRecorded: Boolean = false,
     val evRange: IntRange = 0..0,
     val evStep: Float = 0f,

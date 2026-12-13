@@ -9,9 +9,9 @@ data class LensModel(val focalRatio: Double, val sensorOrientation: Int)
 data class FrameTiming(val timestampNs: Long, val exposureNs: Long, val rollingShutterSkewNs: Long)
 
 enum class StabilizerStrength(val label: String, val tauSeconds: Double, val crop: Double) {
-    LOW("Ringan", 0.25, 1.10),
-    MEDIUM("Sedang", 0.6, 1.15),
-    HIGH("Kuat", 1.2, 1.25),
+    LOW("Ringan", 0.3, 1.06),
+    MEDIUM("Sedang", 0.6, 1.10),
+    HIGH("Kuat", 1.2, 1.18),
 }
 
 /**

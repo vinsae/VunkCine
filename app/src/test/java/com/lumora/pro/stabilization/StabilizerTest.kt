@@ -16,7 +16,7 @@ class StabilizerTest {
         stabilizer.map(0.5, 0.5, out)
         assertEquals(0.5, out[0], 1e-9)
         stabilizer.map(0.0, 0.0, out)
-        assertEquals(0.5 - 0.5 / 1.25, out[0], 1e-9)
+        assertEquals(0.5 - 0.5 / 1.18, out[0], 1e-9)
     }
 
     @Test

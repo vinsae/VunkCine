@@ -38,7 +38,7 @@ class CameraProcessor(context: Context, private val onError: (String) -> Unit) :
         private set
 
     @Volatile
-    var strength = StabilizerStrength.MEDIUM
+    var strength = StabilizerStrength.LOW
 
     @Volatile
     var zoom = 1f

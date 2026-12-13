@@ -5,6 +5,7 @@ import com.lumora.pro.camera.BindRequest
 import com.lumora.pro.camera.CaptureMode
 import com.lumora.pro.camera.Enhance
 import com.lumora.pro.camera.Lens
+import com.lumora.pro.camera.ProSettings
 import com.lumora.pro.camera.StabilizationMode
 import com.lumora.pro.camera.VideoResolution
 import com.lumora.pro.stabilization.StabilizerStrength
@@ -51,10 +52,24 @@ class SettingsRepository(context: Context) {
         bitrateMbps = store.getInt("bitrate", 0),
         stabilization = enumOr("stabMode", StabilizationMode.AUTO),
         raw = store.getBoolean("raw", false),
-        enhance = enumOr("enhance", Enhance.AUTO),
+        enhance = enumOr("enhanceMode", Enhance.OFF),
     )
 
-    fun loadStrength() = enumOr("strength", StabilizerStrength.MEDIUM)
+    /** A locked ISO and shutter survive restarts. */
+    fun loadPro(): ProSettings {
+        val iso = store.getInt("lockedIso", 0)
+        val exposure = store.getLong("lockedExposure", 0)
+        return if (iso > 0 && exposure > 0) ProSettings(iso = iso, exposureNs = exposure) else ProSettings()
+    }
+
+    fun savePro(value: ProSettings) {
+        store.edit()
+            .putInt("lockedIso", value.iso ?: 0)
+            .putLong("lockedExposure", value.exposureNs ?: 0L)
+            .apply()
+    }
+
+    fun loadStrength() = enumOr("strength", StabilizerStrength.LOW)
 
     fun saveStrength(value: StabilizerStrength) {
         store.edit().putString("strength", value.name).apply()
@@ -69,7 +84,7 @@ class SettingsRepository(context: Context) {
             .putInt("bitrate", value.bitrateMbps)
             .putString("stabMode", value.stabilization.name)
             .putBoolean("raw", value.raw)
-            .putString("enhance", value.enhance.name)
+            .putString("enhanceMode", value.enhance.name)
             .apply()
     }
 
